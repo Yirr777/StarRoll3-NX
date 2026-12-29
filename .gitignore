@@ -32,3 +32,6 @@ __pycache__/
 /mods/
 /*.log
 /*.bak
+
+# Switch release output
+/dist/

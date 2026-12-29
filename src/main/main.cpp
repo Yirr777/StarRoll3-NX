@@ -12,8 +12,13 @@
 #include <stdexcept>
 #include <cinttypes>
 #include <filesystem>
+#include <atomic>
+#include <chrono>
 
-#ifndef __EMSCRIPTEN__
+#if defined(__SWITCH__)
+// libnx's default window (switch.h's names would clash with the game's: only this one is needed).
+extern "C" struct NWindow* nwindowGetDefault(void);
+#elif !defined(__EMSCRIPTEN__)
 #include "nfd.h" // a browser has no native file dialogs; RecompFrontend asks the page instead
 #endif
 
@@ -90,6 +95,10 @@ ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
     // Emscripten's SDL2 is built without haptics, and asking for them there fails the whole call, gamepads with it.
 #ifdef __EMSCRIPTEN__
     const Uint32 sdl_subsystems = SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK;
+#elif defined(__SWITCH__)
+    // On Switch RT64 draws on the console's NWindow through NVK (create_window): SDL's video would take that window for
+    // EGL, so SDL gives input only.
+    const Uint32 sdl_subsystems = SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK | SDL_INIT_HAPTIC;
 #else
     const Uint32 sdl_subsystems = SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK | SDL_INIT_HAPTIC;
 #endif
@@ -131,6 +140,11 @@ static int window_height = 1200;
 static bool window_size_given = false;
 
 ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::gfx_data_t) {
+#if defined(__SWITCH__)
+    // No SDL window (SDL_Init above): RT64 takes libnx's default NWindow, the screen, through VK_NN_vi_surface.
+    window = nullptr;
+    return nwindowGetDefault();
+#else
     uint32_t flags = SDL_WINDOW_RESIZABLE;
 
 #if defined(__APPLE__)
@@ -173,6 +187,7 @@ ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::
 #else
     static_assert(false && "Unimplemented");
 #endif
+#endif // __SWITCH__
 }
 
 void update_gfx(void*) {
@@ -216,8 +231,39 @@ static void queue_audio(const float* samples, uint32_t byte_count) {
 }
 #endif
 
+#if defined(__SWITCH__)
+// Switch: every 2 s, how many frames a second the game made (its sample rate when it keeps up), the least and most
+// queued and how often the queue ran dry, and the audio microcode's time, to tell a slow game from a short buffer.
+static std::atomic<uint64_t> asp_ns_total{0};
+static std::atomic<uint32_t> asp_tasks{0};
+static void audio_perf(size_t sample_count, uint64_t queued_us) {
+    using clk = std::chrono::steady_clock;
+    static clk::time_point start = clk::now();
+    static uint64_t frames = 0, min_us = UINT64_MAX, max_us = 0;
+    static uint32_t dry = 0, calls = 0;
+    frames += sample_count / input_channels;
+    calls++;
+    if (queued_us < min_us) min_us = queued_us;
+    if (queued_us > max_us) max_us = queued_us;
+    if (queued_us == 0) dry++;
+    double secs = std::chrono::duration<double>(clk::now() - start).count();
+    if (secs >= 2.0) {
+        uint32_t tasks = asp_tasks.exchange(0);
+        uint64_t ns = asp_ns_total.exchange(0);
+        printf("[audio] made %.0f Hz of %u | buffers %.1f/s | queued %llu-%llu us | dry %u | asp %.2f ms x %.1f/s\n",
+            frames / secs, sample_rate, calls / secs, (unsigned long long)min_us, (unsigned long long)max_us, dry,
+            tasks ? ns / 1e6 / tasks : 0.0, tasks / secs);
+        start = clk::now();
+        frames = 0; min_us = UINT64_MAX; max_us = 0; dry = 0; calls = 0;
+    }
+}
+#endif
+
 void queue_samples(int16_t* audio_data, size_t sample_count) {
     uint64_t cur_queued_microseconds = get_queued_audio_bytes() / (output_channels * sizeof(float)) * 1000000 / output_sample_rate;
+#if defined(__SWITCH__)
+    audio_perf(sample_count, cur_queued_microseconds);
+#endif
 
     static std::vector<float> swap_buffer;
     static std::array<float, duplicated_input_frames * input_channels> duplicated_sample_buffer;
@@ -314,7 +360,11 @@ void reset_audio(uint32_t output_freq) {
         .format = AUDIO_F32,
         .channels = (Uint8)output_channels,
         .silence = 0,
+#if defined(__SWITCH__)
+        .samples = 0x400, // the Switch's audio renderer broke up with 256-frame buffers
+#else
         .samples = 0x100, // small, for the latency of SDL's own buffering
+#endif
         .padding = 0,
         .size = 0,
         .callback = nullptr,
@@ -338,7 +388,17 @@ extern RspUcodeFunc n_aspMain_run;
 RspUcodeFunc* get_rsp_microcode(const OSTask* task) {
     switch (task->t.type) {
     case M_AUDTASK:
+#if defined(__SWITCH__)
+        return [](uint8_t* rdram, uint32_t ucode_addr) {
+            auto t0 = std::chrono::steady_clock::now();
+            RspExitReason r = n_aspMain_run(rdram, ucode_addr);
+            asp_ns_total += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+            asp_tasks++;
+            return r;
+        };
+#else
         return n_aspMain_run;
+#endif
     default:
         fprintf(stderr, "Unknown task: %" PRIu32 "\n", task->t.type);
         return nullptr;
@@ -347,6 +407,10 @@ RspUcodeFunc* get_rsp_microcode(const OSTask* task) {
 
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 gpr get_entrypoint_address();
+#if defined(__SWITCH__)
+// The European ROM's German and French messages, added to the ROM before the game starts (switch/src/nx_language.cpp).
+void nx_game_on_init(uint8_t* rdram, recomp_context* ctx); // nx_glyphs.cpp: the languages, then the button glyphs
+#endif
 
 std::vector<recomp::GameEntry> supported_games = {
     {
@@ -362,6 +426,9 @@ std::vector<recomp::GameEntry> supported_games = {
         .is_enabled = true,
         .entrypoint_address = get_entrypoint_address(),
         .entrypoint = recomp_entrypoint,
+#if defined(__SWITCH__)
+        .on_init_callback = nx_game_on_init,
+#endif
     },
 };
 
@@ -419,10 +486,18 @@ static std::string game_thread_name(const OSThread* t) {
 
 // --boot (development): start the game on the launcher's first frame, as its Start Game option does, so a run
 // needs nobody at the window. Needs the ROM already stored.
+// On Switch the game always starts that way, as Party Board NX (MP4) does: the launcher shows only while no ROM is stored
+// (to load one), or with SHOW_LAUNCHER=1 in env.txt (nx_platform.cpp). Settings are in game, on -.
 static bool autoboot = false;
 
 void on_launcher_update(recompui::LauncherMenu*) {
     static bool done = false;
+#if defined(__SWITCH__)
+    const char* show_launcher = getenv("SHOW_LAUNCHER");
+    if (show_launcher == nullptr || strcmp(show_launcher, "1") != 0) {
+        autoboot = true;
+    }
+#endif
     if (!autoboot || done) {
         return;
     }
@@ -446,7 +521,9 @@ static void add_start_menu_options(recompui::GameOptionsMenu* menu, const recomp
     menu->add_setup_controls_option();
     menu->add_settings_option();
 #ifndef __EMSCRIPTEN__
-    menu->add_mods_option();
+#ifndef __SWITCH__
+    menu->add_mods_option();  // Switch: no native code mods (librecomp's mods.cpp)
+#endif
     menu->add_exit_option();
 #endif
 }
@@ -469,6 +546,13 @@ void disable_texture_pack(recomp::mods::ModContext&, const recomp::mods::ModHand
 void reorder_texture_pack(recomp::mods::ModContext&) {
     recompui::renderer::trigger_texture_pack_update();
 }
+
+#if defined(__SWITCH__)
+void nx_input_poll();
+bool nx_input_get(int controller_num, uint16_t* buttons, float* x, float* y);
+void nx_input_rumble(int controller_num, bool on);
+
+#endif
 
 int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
@@ -519,7 +603,7 @@ int main(int argc, char** argv) {
     SDL_setenv("SDL_AUDIODRIVER", "wasapi", false);
 #endif
 
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(__SWITCH__)
     NFD_Init();
 #endif
 
@@ -603,9 +687,16 @@ int main(int argc, char** argv) {
     };
 
     ultramodern::input::callbacks_t input_callbacks{
+#if defined(__SWITCH__)
+        // switch/src/nx_input.cpp: the GameCube controller and the system's controller screen, around the same calls.
+        .poll_input = nx_input_poll,
+        .get_input = nx_input_get,
+        .set_rumble = nx_input_rumble,
+#else
         .poll_input = recompinput::poll_inputs,
         .get_input = recompinput::profiles::get_n64_input,
         .set_rumble = recompinput::set_rumble,
+#endif
         .get_connected_device_info = get_connected_device_info,
     };
 
@@ -645,7 +736,7 @@ int main(int argc, char** argv) {
     cfg.threads_callbacks = { .get_game_thread_name = game_thread_name };
     recomp::start(cfg);
 
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(__SWITCH__)
     NFD_Quit();
 #endif
 

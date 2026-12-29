@@ -15,6 +15,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Nintendo Switch (devkitPro's toolchain; switch/build.sh): host tools, NVK and libnx (switch/switch.cmake).
+if (NINTENDO_SWITCH)
+    include(${CMAKE_SOURCE_DIR}/switch/switch.cmake)
+endif()
+
 if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-everything /W4")
 endif()
@@ -93,8 +98,11 @@ endif()
 # are built on, with its patches/ applied, if tools/build_n64recomp.sh hasn't already. The desktop build takes them too:
 # the code the patched N64Recomp writes uses the patched recomp.h (RECOMP_TAIL_CALL), and the web support in them is
 # behind __EMSCRIPTEN__.
-include(${CMAKE_SOURCE_DIR}/lib/N64Recomp-browser/patches/apply.cmake)
-n64recomp_browser_apply_patches(${CMAKE_SOURCE_DIR}/lib)
+# switch/build.sh applies them itself: apply.cmake's git calls break on a checkout reached through a link.
+if (NOT NINTENDO_SWITCH)
+    include(${CMAKE_SOURCE_DIR}/lib/N64Recomp-browser/patches/apply.cmake)
+    n64recomp_browser_apply_patches(${CMAKE_SOURCE_DIR}/lib)
+endif()
 
 # The engine draws a frame in several RSP tasks (one a camera, the board's sprites and text in a later one), which RT64
 # interpolates as one game frame with RT64_GAME_FRAME_WORKLOADS, on with Emscripten and here on the desktop too: each
@@ -123,8 +131,9 @@ set(RECOMPINPUT_PADS_IN_ORDER ON)
 # A Fast-Forward button to hold, bound on the Controls tab with the game's own (RecompFrontend-web's option; the
 # engine's src/fast_forward.cpp runs the game faster while it is held).
 set(RECOMPINPUT_FAST_FORWARD ON)
-# And Rewind, Save State and Load State (the engine's src/rewind.cpp), which the web's stacks don't allow.
-if (NOT EMSCRIPTEN)
+# And Rewind, Save State and Load State (the engine's src/rewind.cpp), which the web's stacks don't allow, nor the
+# Switch's (the runtime's coroutines are x86-64 only).
+if (NOT EMSCRIPTEN AND NOT NINTENDO_SWITCH)
     set(RECOMPINPUT_REWIND ON)
 endif()
 # The engine draws black over a 4:3 scene's sides (its wipe module, at each frame's end) under an extended scissor
@@ -257,6 +266,9 @@ if (MP_PATCHES)
         # The patches call the game's functions: undeclared, a call links to a trap in WebAssembly.
         target_compile_options(PatchesLib PRIVATE -Werror=implicit-function-declaration
             "SHELL:-include ${CMAKE_SOURCE_DIR}/RecompiledFuncs/funcs.h")
+    elseif (NINTENDO_SWITCH)
+        # The Switch build cross-compiles too: switch/build.sh builds N64Recomp for the host there.
+        set(MP_N64RECOMP ${CMAKE_SOURCE_DIR}/build/n64recomp/N64Recomp)
     else()
         set(MP_N64RECOMP N64RecompCLI)
     endif()
@@ -333,7 +345,7 @@ target_sources(MarioParty3Recompiled PRIVATE ${MP_NETPLAY_SOURCES})
 target_include_directories(MarioParty3Recompiled PRIVATE ${CMAKE_SOURCE_DIR}/lib/mario-party-engine/src/netplay)
 if (WIN32)
     target_link_libraries(MarioParty3Recompiled PRIVATE ws2_32 winhttp)
-elseif (NOT EMSCRIPTEN)
+elseif (NOT EMSCRIPTEN AND NOT NINTENDO_SWITCH)
     target_link_libraries(MarioParty3Recompiled PRIVATE ${CMAKE_DL_LIBS})  # libcurl, loaded for the room code mailbox
 endif()
 if (MP_PATCHES)
@@ -487,7 +499,7 @@ set(DXC_CS_OPTS "${DXC_COMMON_OPTS}" "-E" "CSMain" "-T cs_6_0")
 set(DXC_GS_OPTS "${DXC_COMMON_OPTS}" "-E" "GSMain" "-T gs_6_0")
 set(DXC_RT_OPTS "${DXC_COMMON_OPTS}" "-D" "RT_SHADER" "-T" "lib_6_3" "-fspv-target-env=vulkan1.1spirv1.4" "-fspv-extension=SPV_KHR_ray_tracing" "-fspv-extension=SPV_EXT_descriptor_indexing")
 
-if (CMAKE_HOST_WIN32)
+if (CMAKE_HOST_WIN32 OR CMAKE_HOST_SYSTEM_NAME MATCHES "Windows|MSYS|MINGW")  # MSYS: the Switch build (switch/build.sh)
     set(DXC "${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/x64/dxc.exe")
 elseif (CMAKE_HOST_APPLE)
     # Apple's binary is universal, so it'll work on both x86_64 and arm64
@@ -532,6 +544,8 @@ if (EMSCRIPTEN)
         "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/recompcontrollerdb.txt@/recompcontrollerdb.txt"
         # The online game check's code for this program: two pages of other builds never share a room.
         -Wl,--build-id)
+elseif (NINTENDO_SWITCH)
+    include(${CMAKE_SOURCE_DIR}/switch/switch_post.cmake)
 else()
     target_link_libraries(MarioParty3Recompiled PRIVATE nfd)
 endif()

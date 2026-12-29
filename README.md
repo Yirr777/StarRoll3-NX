@@ -1,3 +1,70 @@
+<p align="center"><img src="switch/art/banner.png" alt="Star Roll 3"></p>
+
+# Star Roll 3
+
+*Mario Party 3* (N64, USA) as native Nintendo Switch homebrew: a fork of
+[n64hub/mario-party-3-recomp](https://github.com/n64hub/mario-party-3-recomp) built for the Switch with devkitPro,
+drawn by RT64 on Mesa's NVK Vulkan driver. Part of a series of Switch ports of the N64 Mario Party games:
+[Star Roll](https://github.com/Yirr777/StarRoll-NX) (1), [Star Roll 2](https://github.com/Yirr777/StarRoll2-NX) and Star Roll 3, with a three-in-one build as the
+end goal. Same family as [PartyBoard-NX](https://github.com/Yirr777/PartyBoard-NX) (Mario Party 4).
+
+> **Made with AI.** The Switch port, like the project it comes from, was written by AI agents (Claude), directed and
+> play-tested on real hardware by a person.
+
+**Nothing of Nintendo's here.** The repo holds no ROM, no game asset, no Nintendo logo or character art, and no
+code recompiled from a ROM; the icon and banner are original drawings (`switch/art/`). You supply your own
+*Mario Party 3* (USA) ROM. The [releases](https://github.com/Yirr777/StarRoll3-NX/releases) have the `.nro`, as other
+N64 recompilations' Switch ports do: the program with the game's code recompiled into it, and no game data.
+
+## Switch features
+
+The same as Star Roll's:
+
+- Boots straight into the game after the first run (launcher on demand with `SHOW_LAUNCHER=1` in `env.txt`).
+- Native resolution in each mode (720p handheld, 1080p docked) and 16:9 widescreen.
+- Framerate Auto (default) picks the steadiest rate for the dock, the charger or the battery: the game's own 30 fps.
+  60 fps interpolation is optional (Framerate: Display).
+- Nintendo Switch Online's N64 button layout; Pro Controller, Joy-Con (pairs or single, sideways), the original
+  GameCube controller through Nintendo's adapter, and the NSO N64 controller (untested). Button prompts in the game's
+  text follow the controller (Switch or GameCube buttons, our own pixel art).
+- Up to four players, also in handheld mode; the system's controller screen opens by itself when controllers change,
+  or from *Controls > Connect Controllers*.
+- German, French and Spanish text from the European ROM placed beside the North American one (Language: Auto follows
+  the console). The game's messages are LZ-packed banks in one archive per language; the European archives have one
+  bank more (its language screen) and a few messages more or fewer, so each is rebuilt in the North American order,
+  added to the ROM the game reads, and the game's archive module is pointed at the chosen one
+  ([switch/src/nx_language.cpp](switch/src/nx_language.cpp)). The North American font already has the letters with
+  accents.
+- Character Models starts at Original on Switch (the models each scene picks, as on the console).
+- The game's own skips (Startup Logos, Mode Rules, Board Introduction, Quick Bank/Shop/Boo), fast-forward on R3.
+- Shader cache on the SD card, RT64 HD texture packs from `textures/` (docked only, always, or off).
+- Power profiles like sys-clk's: in handheld the GPU runs at 460.8 MHz on the battery and 768 MHz on a charger. Also
+  video capture (with the HOME menu forwarder) and a check for new releases on GitHub.
+- Menus trimmed to what applies on a Switch: no mods, no online play, no Rewind or save states (the PC build's need
+  the runtime's x86-64 coroutines).
+
+## Building for Switch
+
+You need devkitPro (devkitA64, libnx, the switch portlibs) under MSYS2, the toolchain the PC build needs for
+`patches/` (a clang with a MIPS backend and ld.lld), the Switch Mesa build (mesa-switch / NVK), and your ROM at
+`roms/marioparty3.us.z64`.
+
+```sh
+TARGET=MarioParty3Recompiled_nro ./switch/build.sh  # applies switch/patches/*.patch, builds build-switch/starroll3.nro
+./switch/package.sh                                 # sd:/switch/starroll3/ layout zipped in dist/ (no ROM)
+```
+
+The Switch changes to the submodules live in [switch/patches/](switch/patches/); `switch/export_patches.sh`
+writes them again after a submodule is changed. The port's own code is in [switch/src/](switch/src/), and
+[switch/README-SD.txt](switch/README-SD.txt) is the player's guide that goes on the SD card.
+
+Star Roll 3 is an unofficial fan project, not affiliated with or endorsed by Nintendo; Mario Party is Nintendo's
+trademark. The repository holds no code recompiled from the ROM; the releases' `.nro` does, and no ROM or game data.
+
+---
+
+*The upstream project's README follows.*
+
 # Mario Party 3: Recompiled
 
 > **Made with AI.** Almost all of the code, documentation and tests in this repo were written by AI agents
