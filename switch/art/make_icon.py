@@ -1,10 +1,10 @@
-"""Draws switch/icon.jpg (the .nro's and the NSP's 256x256 icon) and switch/art/icon-star.png: Star Roll's die with a
-yellow star on its face over a trail of board spaces, on green filling the whole square (the HOME menu rounds the corners
-itself), with a "3" badge: Star Roll 3. Original art only.
+"""Draws switch/icon.jpg (the .nro's and the NSP's 256x256 icon) and switch/art/icon-star.png: three dice with yellow
+stars on their faces over a trail of board spaces, on green filling the whole square (the HOME menu rounds the corners
+itself). Original art only.
     python switch/art/make_icon.py
 """
 import math, os
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -42,33 +42,23 @@ def make():
         x = (56 + t * 400) * SS
         y = (418 - 30 * math.sin(t * math.pi * 1.6 + 0.3)) * SS
         rx, ry = 27 * SS, 18 * SS
-        d.ellipse([x - rx, y - ry + 6 * SS, x + rx, y + ry + 6 * SS], fill=(80, 10, 20, 150))
+        d.ellipse([x - rx, y - ry + 6 * SS, x + rx, y + ry + 6 * SS], fill=(10, 30, 90, 150))
         d.ellipse([x - rx, y - ry, x + rx, y + ry], fill=(255, 255, 255, 255))
         d.ellipse([x - rx + 5 * SS, y - ry + 5 * SS, x + rx - 5 * SS, y + ry - 5 * SS], fill=c + (255,))
 
-    # The die: shadow, side, face, star.
-    cx, cy, half, angle = 256 * SS, 205 * SS, 118 * SS, 10
-    shadow = rotated_square(cx + 14 * SS, cy + 22 * SS, half, 46 * SS, angle, (70, 8, 20, 140))
-    img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(10 * SS)))
-    img.alpha_composite(rotated_square(cx + 6 * SS, cy + 14 * SS, half, 46 * SS, angle, (196, 204, 226, 255)))
-    img.alpha_composite(rotated_square(cx, cy, half, 46 * SS, angle, (246, 248, 253, 255)))
-    d = ImageDraw.Draw(img)
-    d.polygon(star(cx + 3 * SS, cy + 6 * SS, 78 * SS, 33 * SS, rot=-90 - angle), fill=(150, 80, 0, 255))
-    d.polygon(star(cx, cy, 76 * SS, 32 * SS, rot=-90 - angle), fill=(255, 204, 36, 255), outline=(205, 125, 0, 255),
-              width=4 * SS)
-    d.polygon(star(cx - 8 * SS, cy - 10 * SS, 34 * SS, 14 * SS, rot=-90 - angle), fill=(255, 236, 140, 255))
-    # The badge: a "3" in a purple disc at the top right.
-    bx, by, br = 430 * SS, 82 * SS, 64 * SS
-    d.ellipse([bx - br + 6 * SS, by - br + 8 * SS, bx + br + 6 * SS, by + br + 8 * SS], fill=(30, 8, 50, 150))
-    d.ellipse([bx - br, by - br, bx + br, by + br], fill=(150, 64, 220, 255), outline=(255, 255, 255, 255),
-              width=8 * SS)
-    f = None
-    for path in (os.path.join(ROOT, "..", "..", "mp4-switch", "res", "Inter-Bold.ttf"), "C:/Windows/Fonts/ariblk.ttf"):
-        if os.path.exists(path):
-            f = ImageFont.truetype(path, 96 * SS)
-            break
-    if f is not None:
-        d.text((bx, by + 2 * SS), "3", font=f, fill=(255, 255, 255, 255), anchor="mm")
+    # The dice (3, one for each game so far): shadow, side, face, star, the last one in front.
+    for x, y, h, angle in [(124, 218, 84, 16), (388, 218, 84, -16), (256, 190, 96, 4)]:
+        cx, cy, half = x * SS, y * SS, h * SS
+        shadow = rotated_square(cx + 12 * SS, cy + 20 * SS, half, 40 * SS, angle, (8, 40, 20, 140))
+        img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(9 * SS)))
+        img.alpha_composite(rotated_square(cx + 5 * SS, cy + 12 * SS, half, 40 * SS, angle, (196, 204, 226, 255)))
+        img.alpha_composite(rotated_square(cx, cy, half, 40 * SS, angle, (246, 248, 253, 255)))
+        d = ImageDraw.Draw(img)
+        r = half * 0.65
+        d.polygon(star(cx + 3 * SS, cy + 5 * SS, r, r * 0.43, rot=-90 - angle), fill=(150, 80, 0, 255))
+        d.polygon(star(cx, cy, r, r * 0.43, rot=-90 - angle), fill=(255, 204, 36, 255), outline=(205, 125, 0, 255),
+                  width=4 * SS)
+        d.polygon(star(cx - r * 0.1, cy - r * 0.13, r * 0.45, r * 0.19, rot=-90 - angle), fill=(255, 236, 140, 255))
     return img.resize((N, N), Image.LANCZOS)
 
 icon = make()
