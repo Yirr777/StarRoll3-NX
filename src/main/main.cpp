@@ -5,6 +5,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <cctype>
 #include <cassert>
 #include <vector>
 #include <array>
@@ -503,6 +504,25 @@ void on_launcher_update(recompui::LauncherMenu*) {
     }
     done = true;
     std::u8string game_id = supported_games[0].game_id;
+#if defined(__SWITCH__)
+    // No ROM stored yet (the first start): take the one in the program's folder, as Load ROM would, so the game
+    // starts at once instead of waiting at the launcher. select_rom checks the hash, so only the right ROM is kept;
+    // a European ROM beside it is left for the languages (nx_language.cpp).
+    if (!recomp::is_rom_valid(game_id)) {
+        std::error_code ec;
+        for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::current_path(ec), ec)) {
+            std::string ext = entry.path().extension().string();
+            for (char& c : ext) c = (char)tolower((unsigned char)c);
+            if (!entry.is_regular_file(ec) || (ext != ".z64" && ext != ".n64" && ext != ".v64")) continue;
+            if (entry.path().filename().string().find(".n64.us.") != std::string::npos) continue;  // the stored copy
+            if (recomp::select_rom(entry.path(), game_id) == recomp::RomValidationError::Good) {
+                recomp::check_all_stored_roms();  // select_rom only stores it; this marks it valid, as Load ROM does
+                fprintf(stderr, "first start: took ROM %s\n", entry.path().filename().string().c_str());
+                break;
+            }
+        }
+    }
+#endif
     if (!recomp::is_rom_valid(game_id)) {
         fprintf(stderr, "--boot: no valid stored ROM, staying in the launcher\n");
         return;
