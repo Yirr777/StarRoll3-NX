@@ -225,6 +225,11 @@ Thanks to [jajdp](https://github.com/jajdp), [91-cell](https://github.com/91-cel
 squeezed or stretched in a wide window to sprites and wipes drawn wrong and a crash after the players are chosen.
 clintosfan also sent fixes for several of them.
 
+The controller pictures in the button prompts (`switch/src/nx_controllers.h`) are based on "Switch Button Icons and
+Controls" and "GameCube Button Icons and Controls" by [Zacksly](https://zacksly.itch.io), licensed under
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). They were modified: logos and printed text removed, the
+GameCube A button recoloured, scaled down.
+
 ## License
 
 GPL-3.0 (`LICENSE`), as the recompilations it follows. The decomp in `lib/marioparty3` is its own project.
