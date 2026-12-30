@@ -6,11 +6,14 @@ First release of Star Roll 3, a native recompilation of Mario Party 3 (N64) as N
 
 - **Native resolution in each mode:** 720p handheld, 1080p docked, in 16:9 widescreen.
 - **A steady 30 fps** (the game's own rate) by default: Framerate Auto picks the steadiest rate for the dock, the charger or the battery. 60 fps interpolation is optional (Framerate: Display).
-- **Nintendo Switch Online's N64 layout:** Pro Controller, Joy-Con in pairs or held sideways, and the original GameCube controller through Nintendo's adapter. Button prompts follow the controller.
+- **Nintendo Switch Online's N64 layout:** Pro Controller, Joy-Con in pairs or held sideways, and the original GameCube controller through Nintendo's adapter. Button prompts follow the controller, in the Switch's or the GameCube's colours.
 - **Up to four players**, also in handheld mode. The system's controller screen opens when controllers change, or from Controls > Connect Controllers.
 - **German, French and Spanish** from the European ROM placed beside the North American one. Language: Auto follows the console.
 - **Power profiles like sys-clk's:** in handheld the GPU runs at 460.8 MHz on the battery and 768 MHz on a charger. Turn this off in Graphics > Faster GPU in Handheld.
 - **HD texture packs** in RT64's format in `sd:/switch/starroll3/textures/` (docked only by default).
+- **A menu on −** like the Switch Online apps': Continue, Connect Controllers, Options and Quit Game, with the game paused. The settings follow the game's language and colours; X puts an option back to its default.
+- **New characters:** Toad (blue, yellow or Battle T), Baby Bowser (green, red or blue) and Belltop, made from what your own copy of the game has of them. On a party's character select, press + to open the bar at the top, then ZL to turn them on. They are experimental.
+- **GameCube button icons on each player's turn:** on a board, the icons follow the controller of the player whose turn it is. With the Joy-Con on the console and a controller in port 1, the icons and the rumble follow whichever of the two player 1 used last.
 - **Fast-forward** for the computer players' turns: hold the right stick's button. The game's own skips (Startup Logos and others) are in General.
 - **Video capture** from the HOME menu forwarder, save backups, logs of the last runs, and a check for new releases on GitHub.
 
