@@ -35,6 +35,7 @@ namespace {
             case '.': return 0x85;
             case '-': return 0x3D;
             case '!': return 0xC2;
+            case '?': return 0xC3;
         }
         return uint8_t(c);
     }
@@ -88,10 +89,70 @@ namespace {
         }
     }
 
+    // The game's own codes for the letters of Spanish, German and French its European text has (its uppercase ones only
+    // where a label needs them).
+    struct Letter { const char* utf8; uint8_t code; };
+    constexpr Letter LETTERS[] = {
+        {"á", 0xE0}, {"é", 0xD6}, {"í", 0xE2}, {"ó", 0xE4}, {"ú", 0xE5}, {"ñ", 0xE6}, {"ü", 0xDF}, {"¡", 0xC7}, {"¿", 0xC6},
+        {"ä", 0xD3}, {"ö", 0xDC}, {"ß", 0x94}, {"à", 0xD1}, {"â", 0xD2}, {"ç", 0xD4}, {"è", 0xD5}, {"ê", 0xD7}, {"î", 0xD9},
+        {"ô", 0xDB}, {"û", 0xDE}, {"Á", 0x96}, {"Í", 0x9A}, {"Ó", 0x9C}, {"Ñ", 0x9F}, {"Ä", 0x91}, {"Ü", 0x93},
+    };
+
     mp3::Label file_of(std::span<const uint8_t> rom, const Picture& p) {
         const std::vector<uint8_t> arrow = mp3::read_file(rom, 0x14, ARROW_FILE[0]);
         return {mp3::with_pictures(mp3::resized(arrow, p.w, p.h), {{0, p}}), p.w};
     }
+}
+
+std::string mp3::game_text(const std::string& words) {
+    std::string out;
+    for (size_t i = 0; i < words.size();) {
+        bool found = false;
+        for (const Letter& l : LETTERS) {
+            const std::string_view u = l.utf8;
+            if (words.compare(i, u.size(), u) == 0) {
+                out += char(l.code);
+                i += u.size();
+                found = true;
+                break;
+            }
+        }
+        if (found) continue;
+        out += words[i] == '\n' ? '\n' : char(code_of(words[i]));
+        i++;
+    }
+    return out;
+}
+
+// The program's own words in the language the game shows its text in (the menu's: 1 German, 2 French, 3 Spanish).
+extern "C" int nx_menu_language() __attribute__((weak));
+
+int mp3::text_language() {
+    return nx_menu_language ? nx_menu_language() : 0;
+}
+
+std::string mp3::local(const std::string& english) {
+    struct Words { const char* en; const char* de; const char* fr; const char* es; };
+    static const Words WORDS[] = {
+        {"Board Outfits:", "Brett-Outfits:", "Tenues du plateau:", "Trajes de tablero:"},
+        {"New Characters", "Neue Figuren", "Nouveaux persos", "Personajes nuevos"},
+        {"Experimental", "Experimentell", "Expérimental", "Experimental"},
+        {"Outfit: ", "Outfit: ", "Tenue: ", "Traje: "},
+        {"ON", "AN", "OUI", "SÍ"},
+        {"OFF", "AUS", "NON", "NO"},
+        {"Always up for a party!", "Immer bereit für eine Party!", "Toujours partant pour la fête !",
+            "¡Siempre listo para la fiesta!"},
+        {"Little rascal!", "Kleiner Racker!", "Petit garnement !", "¡Pequeño travieso!"},
+        {"Ready for a battle!", "Bereit für den Kampf!", "Prêt pour le combat !", "¡Listo para la batalla!"},
+        {"Starts every duel!\nHe pays the winner in coins.", "Startet jedes Duell!\nEr zahlt dem Sieger Münzen.",
+            "Lance chaque duel !\nIl paie le gagnant en pièces.", "¡Empieza cada duelo!\nPaga al ganador en monedas."},
+    };
+    const int language = text_language();
+    if (language < 1 || language > 3) return english;
+    for (const Words& w : WORDS) {
+        if (english == w.en) return language == 1 ? w.de : language == 2 ? w.fr : w.es;
+    }
+    return english;
 }
 
 mp3::Label mp3::arrow_label(std::span<const uint8_t> rom, bool right) {
@@ -138,8 +199,8 @@ mp3::Label mp3::words_label(std::span<const uint8_t> rom, const std::string& tit
             x += width;
         }
     };
-    put(title, GREEN);
-    put(name, YELLOW);
+    put(game_text(local(title)), GREEN);
+    put(game_text(name), YELLOW);
     // Its words in the middle of a width a texture can have.
     const Box in = ink(p);
     Picture out((std::max(8, in.w) + 7) & ~7, p.h);
@@ -147,11 +208,12 @@ mp3::Label mp3::words_label(std::span<const uint8_t> rom, const std::string& tit
     return file_of(rom, out);
 }
 
-mp3::Label mp3::bar_label(std::span<const uint8_t> rom, const std::string& words, const std::vector<std::string>& room) {
+mp3::Label mp3::bar_label(std::span<const uint8_t> rom, const std::string& english, const std::vector<std::string>& room) {
     const std::vector<uint8_t> font = read_file(rom, 0, 0x2C);
     if (font.empty()) return {};
+    const std::string words = game_text(local(english));
     int least = width_of(rom, words);
-    for (const std::string& other : room) least = std::max(least, width_of(rom, other));
+    for (const std::string& other : room) least = std::max(least, width_of(rom, game_text(local(other))));
     Picture p(std::min(MOST, (least + 1 + 7) & ~7), GLYPH_H + 2);
     put_plain(p, rom, font, words, std::max(0, (p.w - width_of(rom, words)) / 2), 1, DARK, SHADOW);
     return file_of(rom, p);
@@ -170,7 +232,7 @@ mp3::Label mp3::state_label(std::span<const uint8_t> rom, bool on) {
         }
     }
     Picture word(p.w, p.h);
-    put_plain(word, rom, font, on ? "ON" : "OFF", 0, 0, on ? WHITE : OFF_WORD, 0);
+    put_plain(word, rom, font, game_text(local(on ? "ON" : "OFF")), 0, 0, on ? WHITE : OFF_WORD, 0);
     const Box in = ink(word);
     draw(p, {(p.w - in.w) / 2, (p.h - in.h) / 2, in.w, in.h}, word, in);
     return file_of(rom, p);

@@ -195,6 +195,46 @@ namespace {
         return count != 0 && (state.attributes & HidNpadAttribute_IsConnected) ? state.attributes : 0;
     }
 
+    // Whether someone is using the controller now: a button held or a stick pushed well off its centre.
+    bool npad_in_use(HidNpadIdType id) {
+        const u32 styles = hidGetNpadStyleSet(id);
+        auto pushed = [](const HidAnalogStickState& s) { return s.x > 12000 || s.x < -12000 || s.y > 12000 || s.y < -12000; };
+        if (styles & HidNpadStyleTag_NpadGc) {
+            HidNpadGcState gc;
+            return hidGetNpadStatesGc(id, &gc, 1) != 0 && (gc.attributes & HidNpadAttribute_IsConnected)
+                && (gc.buttons != 0 || pushed(gc.analog_stick_l) || pushed(gc.analog_stick_r));
+        }
+        HidNpadCommonState state;
+        size_t count = 0;
+        if (styles & (HidNpadStyleTag_NpadFullKey | HidNpadStyleTag_NpadLagon))
+            count = hidGetNpadStatesFullKey(id, &state, 1);
+        else if (styles & HidNpadStyleTag_NpadHandheld)
+            count = hidGetNpadStatesHandheld(id, &state, 1);
+        else if (styles & HidNpadStyleTag_NpadJoyDual)
+            count = hidGetNpadStatesJoyDual(id, &state, 1);
+        else if (styles & HidNpadStyleTag_NpadJoyLeft)
+            count = hidGetNpadStatesJoyLeft(id, &state, 1);
+        else if (styles & HidNpadStyleTag_NpadJoyRight)
+            count = hidGetNpadStatesJoyRight(id, &state, 1);
+        return count != 0 && (state.attributes & HidNpadAttribute_IsConnected)
+            && ((state.buttons & ~(u64)(HidNpadButton_StickLLeft | HidNpadButton_StickLUp | HidNpadButton_StickLRight
+                    | HidNpadButton_StickLDown | HidNpadButton_StickRLeft | HidNpadButton_StickRUp | HidNpadButton_StickRRight
+                    | HidNpadButton_StickRDown)) != 0
+                || pushed(state.analog_stick_l) || pushed(state.analog_stick_r));
+    }
+
+    // Player 1 plays both on the console in handheld mode and on slot 1's controller (a GameCube controller on the
+    // adapter, say): of the two, the one used last is theirs for the button glyphs and the rumble.
+    bool console_used_last = true;
+
+    void follow_player1() {
+        const bool console = npad_in_use(HidNpadIdType_Handheld), slot = npad_in_use(HidNpadIdType_No1);
+        if (console != slot && console_used_last != console) {
+            console_used_last = console;
+            printf("[nx] player 1 on %s\n", console ? "the console" : "slot 1's controller");
+        }
+    }
+
     // Connected halves of a Joy-Con pair (0 to 2), or 1 for any other controller, 0 for none.
     int npad_parts(HidNpadIdType id) {
         const u32 attributes = npad_attributes(id);
@@ -441,11 +481,13 @@ bool nx_input_lone_joycon_start_held() {
 }
 
 void nx_fps_poll(); // nx_fps.cpp
+bool nx_input_player1_on_console();
 void nx_glyphs_poll(); // nx_glyphs.cpp
 
 void nx_input_poll() {
     recompinput::poll_inputs();
     poll_lone_joycon_menu();
+    follow_player1();
     nx_options_apply_startup();
     nx_update_poll();
     nx_language_poll();
@@ -593,10 +635,22 @@ void nx_input_rumble(int controller_num, bool on) {
         rumble_logged++;
         printf("[nx] rumble player %d %s (amplitude %.2f)\n", controller_num + 1, on ? "on" : "off", amplitude);
     }
-    vibrate_npad(npad_of(controller_num), amplitude);
-    // Player 1 also plays on the console in handheld mode.
-    if (controller_num == 0 && (hidGetNpadStyleSet(HidNpadIdType_Handheld) & HidNpadStyleTag_NpadHandheld))
+    // Player 1 also plays on the console in handheld mode: only the one of the two they used last shakes (both stop).
+    const bool console = controller_num == 0 && (hidGetNpadStyleSet(HidNpadIdType_Handheld) & HidNpadStyleTag_NpadHandheld);
+    const bool to_console = console && (nx_input_player1_on_console() || amplitude == 0.0f);
+    const bool to_slot = !console || !nx_input_player1_on_console() || amplitude == 0.0f;
+    if (to_slot)
+        vibrate_npad(npad_of(controller_num), amplitude);
+    if (to_console)
         vibrate_npad(HidNpadIdType_Handheld, amplitude);
+}
+
+// Whether player 1's controller is the console's Joy-Con: in handheld mode with them on its rails, unless slot 1 has a
+// controller of its own that they used after them.
+bool nx_input_player1_on_console() {
+    if (!(hidGetNpadStyleSet(HidNpadIdType_Handheld) & HidNpadStyleTag_NpadHandheld))
+        return false;
+    return hidGetNpadStyleSet(HidNpadIdType_No1) == 0 || console_used_last;
 }
 
 // The Switch's controllers play as Nintendo Switch Online's N64 layout does, as the other N64 recompilations on the

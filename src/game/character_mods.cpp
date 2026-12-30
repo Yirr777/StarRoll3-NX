@@ -717,7 +717,7 @@ extern "C" void mp3_label(uint8_t* rdram, recomp_context* ctx) {
         }
         if (!any) return;
     }
-    std::string name = own ? looks.outfit_name(chr, looks.outfit(chr)) : "", key = std::to_string(kind) + " ";
+    std::string name = own ? looks.outfit_name(chr, looks.outfit(chr)) : "", key = std::to_string(mp3::text_language()) + " " + std::to_string(kind) + " ";
     std::vector<std::string> names;
     if (kind == PARTY_NAME) {
         for (int i = 0; i <= party_outfits(); i++) {
@@ -742,7 +742,7 @@ extern "C" void mp3_label(uint8_t* rdram, recomp_context* ctx) {
             case PARTY_NAME: l = mp3::bar_label(rom, name, names); break;
             case NEW_TITLE: l = mp3::bar_label(rom, "New Characters"); break;
             case STATE: l = mp3::state_label(rom, chr != 0); break;
-            case EXPERIMENTAL: case NEW_EXPERIMENTAL: l = mp3::words_label(rom, "", "Experimental"); break;
+            case EXPERIMENTAL: case NEW_EXPERIMENTAL: l = mp3::words_label(rom, "", mp3::local("Experimental")); break;
             default: l = mp3::words_label(rom, kind == OUTFIT ? "Outfit: " : "", name); break;
         }
         if (!l.file.empty()) it->second = {add_piece(std::move(l.file)), l.width};
@@ -807,7 +807,7 @@ extern "C" void mp3_extra_name(uint8_t* rdram, recomp_context* ctx) {
     ctx->r2 = extra < 0 ? 0 : int(mp3_extra::squares()[square].size());
     if (extra < 0) return;
     if (ctx->r5) put_text(rdram, ctx->r5, mp3_extra::name(extra), 24);
-    if (description) put_text(rdram, description, mp3_extra::description(extra), 80);
+    if (description) put_text(rdram, description, mp3::game_text(mp3::local(mp3_extra::description(extra))), 80);
 }
 
 // s32 mp3_extra_step(s32 square): the extra square's next character; 1 when it changed.

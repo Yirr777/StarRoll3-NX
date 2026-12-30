@@ -20,6 +20,12 @@ namespace mp3 {
     enum class Button : uint8_t { Z = 0x27, Start = 0x2B }; // the dialogue's codes
     enum class Part { Left, Middle, Right };
 
+    // UTF-8 words in the dialogue's codes, the European letters among them.
+    std::string game_text(const std::string& words);
+    // The language the game's text is in (0 English, 1 German, 2 French, 3 Spanish) and the program's words in it.
+    int text_language();
+    std::string local(const std::string& english);
+
     Label arrow_label(std::span<const uint8_t> rom, bool right); // the select's arrow, with L or R in it
     Label button_label(std::span<const uint8_t> rom, Button button);
     // `title` in green and `name` in yellow, in the dialogue's letters.

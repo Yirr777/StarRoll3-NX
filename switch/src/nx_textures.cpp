@@ -28,6 +28,7 @@
 #include "librecomp/config.hpp"
 
 uint8_t* nx_game_rdram(); // nx_language.cpp: the game's RDRAM, once it runs
+bool nx_input_player1_on_console(); // nx_input.cpp: the console's Joy-Con are player 1's now
 
 #ifndef MP_DIR
 #define MP_DIR "sdmc:/switch/" NX_APP_ID
@@ -62,13 +63,11 @@ namespace {
         return appletGetOperationMode() == AppletOperationMode_Console;
     }
 
-    // A controller port's styles: port 1 is the console's Joy-Con in handheld mode, else each port its slot.
+    // A controller port's styles: port 1 is the console's Joy-Con in handheld mode when player 1 used them last
+    // (nx_input.cpp), else each port its slot.
     u32 port_styles(int port) {
-        if (port == 0 && !docked()) {
-            const u32 handheld = hidGetNpadStyleSet(HidNpadIdType_Handheld);
-            if (handheld != 0)
-                return handheld;
-        }
+        if (port == 0 && !docked() && nx_input_player1_on_console())
+            return hidGetNpadStyleSet(HidNpadIdType_Handheld);
         return hidGetNpadStyleSet((HidNpadIdType)(HidNpadIdType_No1 + port));
     }
 
