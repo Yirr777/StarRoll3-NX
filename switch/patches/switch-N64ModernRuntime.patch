@@ -278,6 +278,24 @@ index ece636a..f7a308d 100644
  #endif
  
          enum class SetupResult {
+diff --git a/ultramodern/include/ultramodern/ultramodern.hpp b/ultramodern/include/ultramodern/ultramodern.hpp
+index 79670bc..0f09dc7 100644
+--- a/ultramodern/include/ultramodern/ultramodern.hpp
++++ b/ultramodern/include/ultramodern/ultramodern.hpp
+@@ -157,6 +157,13 @@ struct gfx_callbacks_t {
+ 
+ bool is_game_started();
+ 
++/**
++ * Pauses the game: while paused the VI thread sends the game no VI or AI messages, so its threads wait at their next
++ * frame and the screen keeps the last one (the menus are drawn over it). Any thread.
++ */
++void set_game_paused(bool paused);
++bool is_game_paused();
++
+ /**
+  * Shows a framebuffer from the moment the game swaps it in (osViSwapBuffer), not from the VI after: the screen update
+  * for it is queued at the swap, and the VI after it queues none for the same registers. The renderer then presents a
 diff --git a/ultramodern/src/error_handling.cpp b/ultramodern/src/error_handling.cpp
 index 8ca779e..57aa43f 100644
 --- a/ultramodern/src/error_handling.cpp
@@ -297,6 +315,43 @@ index 8ca779e..57aa43f 100644
      std::_Exit(exit_status);
  #else
      std::quick_exit(exit_status);
+diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
+index 439de50..d388a18 100644
+--- a/ultramodern/src/events.cpp
++++ b/ultramodern/src/events.cpp
+@@ -449,6 +449,21 @@ extern moodycamel::LightweightSemaphore graphics_shutdown_ready;
+ 
+ void set_dummy_vi(bool odd);
+ 
++static std::atomic_bool game_paused = false;
++
++void ultramodern::set_game_paused(bool paused) {
++    game_paused.store(paused);
++}
++
++bool ultramodern::is_game_paused() {
++    return game_paused.load();
++}
++
++// For RT64 (rt64_state.cpp's updateScreen), which repeats the last present while the game is paused.
++extern "C" bool ultramodern_game_paused() {
++    return game_paused.load();
++}
++
+ void vi_thread_func() {
+     ultramodern::set_native_thread_name("VI Thread");
+     // This thread should be prioritized over every other thread in the application, as it's what allows
+@@ -528,8 +543,8 @@ void vi_thread_func() {
+         events_context.vi.update_vi();
+ #endif
+ 
+-        // If the game has started, handle sending VI and AI events.
+-        if (ultramodern::is_game_started()) {
++        // If the game has started, handle sending VI and AI events (none while it's paused).
++        if (ultramodern::is_game_started() && !game_paused.load()) {
+             remaining_retraces--;
+             
+             std::lock_guard lock{ events_context.message_mutex };
 diff --git a/ultramodern/src/threads.cpp b/ultramodern/src/threads.cpp
 index 9486890..c63b035 100644
 --- a/ultramodern/src/threads.cpp

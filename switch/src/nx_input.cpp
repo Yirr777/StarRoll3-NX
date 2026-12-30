@@ -332,8 +332,9 @@ namespace {
             if (styles == logged_styles[i])
                 continue;
             logged_styles[i] = styles;
-            printf("[nx] controller slot %s: styles 0x%x%s\n", i == 8 ? "handheld" : std::to_string(i + 1).c_str(),
-                (unsigned)styles, (styles & HidNpadStyleTag_NpadGc) ? " (GameCube)"
+            printf("[nx] controller slot %s: styles 0x%x, device 0x%x%s\n",
+                i == 8 ? "handheld" : std::to_string(i + 1).c_str(), (unsigned)styles,
+                (unsigned)hidGetNpadDeviceType(ids[i]), (styles & HidNpadStyleTag_NpadGc) ? " (GameCube)"
                                   : (styles & HidNpadStyleTag_NpadLagon) ? " (N64)" : "");
         }
     }
@@ -388,6 +389,18 @@ extern "C" Result __wrap_hidLaShowControllerSupportForSystem(HidLaControllerSupp
                                                              bool) {
     printf("[nx] SDL's eight-player controller screen skipped\n");
     return 0;
+}
+
+// devkitPro's SDL configures libnx's pad layer once, at SDL_Init, for eight players and the standard styles alone. The
+// system decides then how the GameCube adapter's controllers show: set as a supported style only later
+// (configure_npads), they kept coming as Pro Controllers (styles 0x1), with no Z, no analog triggers and no rumble.
+// The first configuration has the GameCube and N64 styles and the game's four players, as Party Board NX (MP4) does.
+extern "C" void __real_padConfigureInput(u32 max_players, u32 style_set);
+extern "C" void __wrap_padConfigureInput(u32 max_players, u32 style_set) {
+    (void)max_players;
+    __real_padConfigureInput(4, style_set | HidNpadStyleTag_NpadGc | HidNpadStyleTag_NpadLagon);
+    printf("[nx] controllers configured: four players, styles 0x%x\n",
+        (unsigned)(style_set | HidNpadStyleTag_NpadGc | HidNpadStyleTag_NpadLagon));
 }
 
 // Controls tab > Connect Controllers (RecompFrontend's ui_config_page_controls.cpp): the screen for up to four players.
@@ -599,8 +612,10 @@ static void configure_npads() {
     Result rc_ids = hidSetSupportedNpadIdType(ids, sizeof(ids) / sizeof(ids[0]));
     Result rc = hidSetSupportedNpadStyleSet(HidNpadStyleSet_NpadStandard | HidNpadStyleTag_NpadGc
                                             | HidNpadStyleTag_NpadLagon);
-    printf("[nx] GameCube controllers %s, four players (0x%x)\n", R_SUCCEEDED(rc) ? "enabled" : "not available",
-        (unsigned)rc_ids);
+    u32 supported = 0;
+    hidGetSupportedNpadStyleSet(&supported);
+    printf("[nx] GameCube controllers %s, four players (0x%x), supported styles 0x%x\n",
+        R_SUCCEEDED(rc) ? "enabled" : "not available", (unsigned)rc_ids, (unsigned)supported);
 }
 
 void nx_input_set_bindings() {

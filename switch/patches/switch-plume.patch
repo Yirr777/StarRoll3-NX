@@ -26,7 +26,7 @@ index b352bb6..2f6743c 100644
      typedef HWND RenderWindow;
  #elif defined(__ANDROID__)
 diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
-index e1c81e8..e2e0c04 100644
+index e1c81e8..3914ce9 100644
 --- a/plume_vulkan.cpp
 +++ b/plume_vulkan.cpp
 @@ -10,6 +10,15 @@
@@ -77,21 +77,37 @@ index e1c81e8..e2e0c04 100644
          assert(desc.renderWindow != 0);
          VkWin32SurfaceCreateInfoKHR surfaceCreateInfo = {};
          surfaceCreateInfo.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
-@@ -2465,7 +2488,12 @@ namespace plume {
+@@ -2464,8 +2487,28 @@ namespace plume {
+         return std::lround(1000000000.0 / refreshCycle.refreshDuration);
      }
  
++#   if defined(__SWITCH__)
++    // The port's size for the console's mode (1920x1080 docked, 1280x720 handheld). The NWindow can't change size while
++    // the swap chain's buffers are on it, so its own size stays the old one until the swap chain is made again: asking
++    // for the mode's makes needsResize see the change, and the WSI resizes the NWindow as it makes the new swap chain.
++    extern "C" void nx_get_window_size(int *width, int *height) __attribute__((weak));
++#   endif
++
      void VulkanSwapChain::getWindowSize(uint32_t &dstWidth, uint32_t &dstHeight) const {
 -#   if defined(_WIN64)
 +#   if defined(__SWITCH__)
 +        u32 w = 0, h = 0;
-+        nwindowGetDimensions(desc.renderWindow, &w, &h);
++        if (nx_get_window_size != nullptr) {
++            int iw = 0, ih = 0;
++            nx_get_window_size(&iw, &ih);
++            w = (u32)iw;
++            h = (u32)ih;
++        }
++        else {
++            nwindowGetDimensions(desc.renderWindow, &w, &h);
++        }
 +        dstWidth = w;
 +        dstHeight = h;
 +#   elif defined(_WIN64)
          RECT rect;
          GetClientRect(desc.renderWindow, &rect);
          dstWidth = rect.right - rect.left;
-@@ -4538,11 +4566,17 @@ namespace plume {
+@@ -4538,11 +4581,17 @@ namespace plume {
  #else
      VulkanInterface::VulkanInterface() {
  #endif

@@ -509,10 +509,31 @@ namespace {
     void write_all(const std::string& set, uint8_t *ram, bool only_ram_new, const std::vector<bool>& ram_new) {
         const std::span<const uint8_t> rom = recomp::get_rom();
         uint8_t *rom_bytes = const_cast<uint8_t *>(rom.data());
+        // The game loads a picture again for each scene and leaves the old copy in its freed memory, where it can sit
+        // whole: the copy followed (ram_at) may be one of those. A change of set rewrites every copy in RAM.
+        std::vector<std::vector<uint32_t>> copies(pictures.size());
+        if (ram != nullptr && !only_ram_new) {
+            const u64 t0 = armGetSystemTick();
+            for (uint32_t off = 0x1000; off + 16 < RdramSize; off += 4) {
+                const uint32_t first = word_at(ram, 0x80000000u + off);
+                if (first != 0x20) // every picture's first word (as nx_images_poll looks for them)
+                    continue;
+                for (size_t n = 0; n < pictures.size(); n++)
+                    if (first == pictures[n].header[0] && header_at(ram, 0x80000000u + off, pictures[n]))
+                        copies[n].push_back(0x80000000u + off);
+            }
+            size_t total = 0;
+            for (const auto& c : copies)
+                total += c.size();
+            printf("[nx] button pictures: %zu copies in RAM (%.1f ms)\n", total, armTicksToNs(armGetSystemTick() - t0) / 1e6);
+        }
         for (size_t n = 0; n < pictures.size(); n++) {
             Picture& p = pictures[n];
             if (only_ram_new && !ram_new[n])
                 continue;
+            if (ram != nullptr && p.ram_at != 0
+                && std::find(copies[n].begin(), copies[n].end(), p.ram_at) == copies[n].end())
+                copies[n].push_back(p.ram_at);
             for (size_t k = 0; k < p.frames.size(); k++) {
                 const Frame& f = p.frames[k];
                 const std::vector<uint16_t> pix = render(p, f, k, set);
@@ -524,10 +545,10 @@ namespace {
                         rom_bytes[p.rom_file + f.at + 2 * i + 1] = pix[i] & 0xFF;
                     }
                 }
-                if (ram != nullptr && p.ram_at != 0) {
+                for (const uint32_t at : copies[n]) {
                     for (size_t i = 0; i < pix.size(); i++) {
-                        set_byte(ram, p.ram_at + (uint32_t)(f.at + 2 * i), pix[i] >> 8);
-                        set_byte(ram, p.ram_at + (uint32_t)(f.at + 2 * i + 1), pix[i] & 0xFF);
+                        set_byte(ram, at + (uint32_t)(f.at + 2 * i), pix[i] >> 8);
+                        set_byte(ram, at + (uint32_t)(f.at + 2 * i + 1), pix[i] & 0xFF);
                     }
                 }
             }

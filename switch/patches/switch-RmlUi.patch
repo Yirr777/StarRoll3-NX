@@ -11,3 +11,19 @@ index 9bc069c3..516f5fb6 100644
  		set(RMLUI_RUNTIME_DEPENDENCY_SET_ARG RUNTIME_DEPENDENCY_SET rmlui_runtime_dependencies PARENT_SCOPE)
  	endif()
  endfunction()
+diff --git a/Source/Core/ElementText.cpp b/Source/Core/ElementText.cpp
+index 809f1a96..cb384f65 100644
+--- a/Source/Core/ElementText.cpp
++++ b/Source/Core/ElementText.cpp
+@@ -616,6 +616,11 @@ static bool BuildToken(String& token, const char*& token_begin, const char* stri
+ 			{
+ 				if (character >= 'a' && character <= 'z')
+ 					character += ('A' - 'a');
++				// Latin-1's lower case letters in UTF-8 (á é í ó ú ñ ü...: 0xC3 0xA0 to 0xBE but ÷), as the menus in German,
++				// French, Spanish and Italian have them.
++				else if ((unsigned char)character >= 0xA0 && (unsigned char)character <= 0xBE && (unsigned char)character != 0xB7 &&
++					(unsigned char)token_begin[-1] == 0xC3)
++					character = char((unsigned char)character - 0x20);
+ 			}
+ 			else if (text_transformation == Style::TextTransform::Lowercase)
+ 			{

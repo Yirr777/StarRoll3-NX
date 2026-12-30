@@ -1,8 +1,8 @@
 diff --git a/recompinput/src/input_types.cpp b/recompinput/src/input_types.cpp
-index 5b247fa..4ba0768 100644
+index 5b247fa..e37fc17 100644
 --- a/recompinput/src/input_types.cpp
 +++ b/recompinput/src/input_types.cpp
-@@ -90,6 +90,38 @@ const std::string& get_game_input_enum_name(GameInput input) {
+@@ -90,6 +90,39 @@ const std::string& get_game_input_enum_name(GameInput input) {
  }
  
  static std::string controller_button_to_string(SDL_GameControllerButton button) {
@@ -10,14 +10,15 @@ index 5b247fa..4ba0768 100644
 +    // devkitPro's SDL names the face buttons by position (its A is the bottom one, printed B on a Switch controller),
 +    // and the console's controllers want Nintendo's own glyphs.
 +    switch (button) {
++    // The lettered round buttons (promptfont's Xbox ones), with the letters printed on a Switch controller.
 +    case SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_A:
-+        return PF_GAMEPAD_B;
++        return PF_XBOX_B;
 +    case SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_B:
-+        return PF_GAMEPAD_A;
++        return PF_XBOX_A;
 +    case SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_X:
-+        return PF_GAMEPAD_Y;
++        return PF_XBOX_Y;
 +    case SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_Y:
-+        return PF_GAMEPAD_X;
++        return PF_XBOX_X;
 +    case SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_BACK:
 +        return PF_NINTENDO_MINUS;
 +    case SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_START:
@@ -41,7 +42,7 @@ index 5b247fa..4ba0768 100644
      switch (button) {
      case SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_A:
          return PF_GAMEPAD_A;
-@@ -243,10 +275,17 @@ static std::string controller_axis_to_string(int axis) {
+@@ -243,10 +276,17 @@ static std::string controller_axis_to_string(int axis) {
          return positive ? PF_ANALOG_R_RIGHT : PF_ANALOG_R_LEFT;
      case SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_RIGHTY:
          return positive ? PF_ANALOG_R_DOWN : PF_ANALOG_R_UP;
@@ -1836,11 +1837,52 @@ index d11aa74..54928e7 100644
 +}
 +
 +#endif // _RECOMP_UI_CONFIG_H_
+diff --git a/recompui/include/recompui/recompui.h b/recompui/include/recompui/recompui.h
+index 734dfa9..092646f 100644
+--- a/recompui/include/recompui/recompui.h
++++ b/recompui/include/recompui/recompui.h
+@@ -95,6 +95,17 @@ namespace recompui {
+     void apply_color_hack();
+     void get_window_size(int& width, int& height);
+     void open_quit_game_prompt();
++    // The menus' colours from the port's (Switch: its HOME menu icon's); before the menus are made.
++    void apply_game_theme();
++    // The pause menu "-" opens while playing on Switch (composites/ui_quick_menu.cpp).
++    void init_quick_menu();
++    // The menus' text in the game's language (composites/ui_i18n.cpp): 0 English, 1 German, 2 French, 3 Spanish,
++    // 4 Italian; tr gives an English text in it, tr_format one with "{}" in it replaced by argument.
++    int menu_language();
++    std::string tr(std::string_view english);
++    std::string tr_format(std::string_view english_pattern, std::string_view argument);
++    void open_quick_menu();
++    bool is_quick_menu_open();
+     bool get_cursor_visible();
+     void set_cursor_visible(bool visible);
+     void update_supported_options();
+@@ -138,6 +149,8 @@ namespace recompui {
+         static const key_map toggle =    { MenuAction::Toggle,   recompinput::GameInput::TOGGLE_MENU,    SDLK_ESCAPE, Rml::Input::KI_ESCAPE };
+         static const key_map tab_left =  { MenuAction::TabLeft,  recompinput::GameInput::TAB_LEFT_MENU,  SDLK_F16,    Rml::Input::KI_F16 };
+         static const key_map tab_right = { MenuAction::TabRight, recompinput::GameInput::TAB_RIGHT_MENU, SDLK_F17,    Rml::Input::KI_F17 };
++        // No GameInput: on Switch the controller's X (SDL's Y) gives it (ui_state.cpp cont_button_to_key).
++        static const key_map reset_default = { MenuAction::ResetDefault, recompinput::GameInput::COUNT, SDLK_F18, Rml::Input::KI_F18 };
+ 
+         static const std::unordered_map<Rml::Input::KeyIdentifier, key_map> rml_key_to_action {
+             { accept.rml, accept },
+@@ -145,7 +158,8 @@ namespace recompui {
+             { back.rml, back },
+             { toggle.rml, toggle },
+             { tab_left.rml, tab_left },
+-            { tab_right.rml, tab_right }
++            { tab_right.rml, tab_right },
++            { reset_default.rml, reset_default }
+         };
+ 
+         MenuAction menu_action_from_rml_key(const Rml::Input::KeyIdentifier& key);
 diff --git a/recompui/src/base/ui_state.cpp b/recompui/src/base/ui_state.cpp
-index b113762..d2c0a4e 100644
+index b113762..985dce6 100644
 --- a/recompui/src/base/ui_state.cpp
 +++ b/recompui/src/base/ui_state.cpp
-@@ -1,1188 +1,1215 @@
+@@ -1,1188 +1,1253 @@
 -#ifdef _WIN32
 -#define WIN32_LEAN_AND_MEAN
 -#include <SDL_video.h>
@@ -3320,11 +3362,15 @@ index b113762..d2c0a4e 100644
 +    }
 +
 +    void create_menus() {
++        recompui::apply_game_theme();
 +        recompui::init_styling(recompui::file::get_asset_path("recomp.rcss"));
 +        recompui::init_launcher_menu();
 +        recompui::init_prompt_context();
 +        recompui::AssignPlayersModal::init();
 +        recompui::config::init_modal();
++#ifdef __SWITCH__
++        recompui::init_quick_menu();
++#endif
 +    }
 +
 +    void unload() {
@@ -3588,7 +3634,7 @@ index b113762..d2c0a4e 100644
 +
 +recompinput::GameInput recompui::menu_action_mapping::game_input_from_menu_action(const MenuAction& action) {
 +    for (auto &action_pair : recompui::menu_action_mapping::rml_key_to_action) {
-+        if (action_pair.second.action == action) {
++        if (action_pair.second.action == action && action_pair.second.input != recompinput::GameInput::COUNT) {
 +            return action_pair.second.input;
 +        }
 +    }
@@ -3666,8 +3712,17 @@ index b113762..d2c0a4e 100644
 +int cont_button_to_key(SDL_ControllerButtonEvent& button) {
 +    int profile_index = get_menu_profile_index(button.which);
 +
++#ifdef __SWITCH__
++    // The controller's X (SDL's Y, the top button) puts the focused option back to its default.
++    if (profile_index >= 0 && button.button == SDL_CONTROLLER_BUTTON_Y) {
++        return recompui::menu_action_mapping::reset_default.sdl;
++    }
++#endif
 +    for (const auto& mapping_pair : recompui::menu_action_mapping::rml_key_to_action) {
 +        const auto& mapping = mapping_pair.second;
++        if (mapping.input == recompinput::GameInput::COUNT) {
++            continue;
++        }
 +        if (check_menu_button_pressed(profile_index, mapping.input, button.button)) {
 +            return mapping.sdl;
 +        }
@@ -3754,6 +3809,10 @@ index b113762..d2c0a4e 100644
 +    bool kb_interacted = false;
 +
 +    bool config_was_open = recompui::is_context_shown(recompui::config::get_config_context_id());
++#ifdef __SWITCH__
++    // The pause menu counts as open too: the - that closes it doesn't open it again.
++    config_was_open = config_was_open || recompui::is_quick_menu_open();
++#endif
 +
 +    using clock = std::chrono::system_clock;
 +
@@ -3935,10 +3994,25 @@ index b113762..d2c0a4e 100644
 +            }
 +
 +            if (open_config) {
++#ifdef __SWITCH__
++                recompui::open_quick_menu();
++#else
 +                recompui::config::open();
++#endif
 +            }
 +        }
 +    } // end dequeue event loop
++
++#ifdef __SWITCH__
++    // The game waits while its menus are open (the pause menu, the settings, a prompt over them).
++    {
++        const bool menu_open = ultramodern::is_game_started() &&
++            (recompui::is_quick_menu_open() || recompui::config::get_config_modal()->is_open_now());
++        if (menu_open != ultramodern::is_game_paused()) {
++            ultramodern::set_game_paused(menu_open);
++        }
++    }
++#endif
 +
 +    // Handle controller key repeats.
 +    if (latest_controller_key_pressed != SDLK_UNKNOWN) {
@@ -3967,7 +4041,13 @@ index b113762..d2c0a4e 100644
 +        int height = swap_chain_framebuffer->getHeight();
 +
 +        // Scale the UI based on the window size with 1080 vertical resolution as the reference point.
++#ifdef __SWITCH__
++        // Larger than the PC's on the console: a TV seen from the couch, and a 6-inch screen in handheld mode (the
++        // menus laid out for 990 lines docked, 840 handheld, instead of 1080).
++        ui_state->context->SetDensityIndependentPixelRatio(height / (height <= 720 ? 840.0f : 990.0f));
++#else
 +        ui_state->context->SetDensityIndependentPixelRatio((height) / 1080.0f);
++#endif
 +
 +        ui_state->render_interface.start(command_list, width, height);
 +
@@ -4244,6 +4324,340 @@ index b113762..d2c0a4e 100644
 +        );
 +    }
 +}
+diff --git a/recompui/src/composites/ui_i18n.cpp b/recompui/src/composites/ui_i18n.cpp
+new file mode 100644
+index 0000000..38a3f13
+--- /dev/null
++++ b/recompui/src/composites/ui_i18n.cpp
+@@ -0,0 +1,328 @@
++// The menus' text in the game's language, as Party Board NX (MP4) does: German, French, Spanish or Italian when the game
++// shows its text in one of them (the port's nx_menu_language: the Language option, the console's language for Auto, and
++// only the languages the European ROM beside the game has), English otherwise. Texts are looked up by their English
++// wording where an element's text is set (Element::set_text and set_text_unsafe), so a text missing here stays in
++// English. "{app}" in a text stands for the port's folder name (starroll, starroll2, starroll3, starrolltrilogy).
++
++#include "recompui/recompui.h"
++
++#include <array>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++#ifdef __SWITCH__
++extern "C" int nx_menu_language() __attribute__((weak)); // switch/src/nx_language.cpp: 0 English, 1-4 de fr es it
++#endif
++
++namespace recompui {
++    namespace {
++        struct Entry {
++            const char *en;
++            std::array<const char *, 4> tr; // German, French, Spanish, Italian
++        };
++
++        // clang-format off
++        const Entry entries[] = {
++            // The pause menu, the tabs, the button hints and the prompts.
++            {"Paused", {"Pause", "Pause", "Pausa", "Pausa"}},
++            {"Continue", {"Weiter", "Continuer", "Continuar", "Continua"}},
++            {"Connect Controllers", {"Controller verbinden", "Connecter des manettes", "Conectar controles", "Connetti controller"}},
++            {"Options", {"Optionen", "Options", "Opciones", "Opzioni"}},
++            {"Quit Game", {"Spiel beenden", "Quitter le jeu", "Salir del juego", "Esci dal gioco"}},
++            {"Quit", {"Beenden", "Quitter", "Salir", "Esci"}},
++            {"Cancel", {"Abbrechen", "Annuler", "Cancelar", "Annulla"}},
++            {"Are you sure you want to quit?", {"Möchtest du das Spiel wirklich beenden?", "Veux-tu vraiment quitter ?", "¿Seguro que quieres salir?", "Vuoi davvero uscire?"}},
++            {"Any progress since your last save will be lost.", {"Fortschritt seit dem letzten Speichern geht verloren.", "Toute progression depuis la dernière sauvegarde sera perdue.", "Se perderá el progreso desde la última vez que guardaste.", "I progressi dall'ultimo salvataggio andranno persi."}},
++            {"General", {"Allgemein", "Général", "General", "Generale"}},
++            {"Controls", {"Steuerung", "Commandes", "Controles", "Comandi"}},
++            {"Graphics", {"Grafik", "Graphismes", "Gráficos", "Grafica"}},
++            {"Sound", {"Ton", "Son", "Sonido", "Audio"}},
++            {"Back", {"Zurück", "Retour", "Atrás", "Indietro"}},
++            {"Close", {"Schließen", "Fermer", "Cerrar", "Chiudi"}},
++            {"Previous Tab", {"Vorheriger Tab", "Onglet précédent", "Pestaña anterior", "Scheda precedente"}},
++            {"Next Tab", {"Nächster Tab", "Onglet suivant", "Pestaña siguiente", "Scheda successiva"}},
++            {"Reset to Default", {"Standard", "Par défaut", "Restablecer", "Predefinito"}},
++            {"Apply", {"Übernehmen", "Appliquer", "Aplicar", "Applica"}},
++            {"Discard", {"Verwerfen", "Annuler les changements", "Descartar", "Scarta"}},
++            {"OK", {"OK", "OK", "Aceptar", "OK"}},
++            {"{} options have unapplied changes.", {"Die Optionen unter {} haben nicht übernommene Änderungen.", "Les options {} ont des changements non appliqués.", "Las opciones de {} tienen cambios sin aplicar.", "Le opzioni di {} hanno modifiche non applicate."}},
++            {"Would you like to apply or discard the changes?", {"Möchtest du die Änderungen übernehmen oder verwerfen?", "Veux-tu appliquer ou annuler les changements ?", "¿Quieres aplicar o descartar los cambios?", "Vuoi applicare o scartare le modifiche?"}},
++            {"Restart needed", {"Neustart nötig", "Redémarrage requis", "Requiere reiniciar", "Riavvio richiesto"}},
++            {"Restart the game for this to take effect.", {"Wirkt nach einem Neustart des Spiels.", "Prend effet au prochain démarrage du jeu.", "Se aplica al volver a abrir el juego.", "Ha effetto al prossimo avvio del gioco."}},
++
++            // Controls tab.
++            {"Assign players", {"Spieler zuweisen", "Attribuer les joueurs", "Asignar jugadores", "Assegna giocatori"}},
++            {"Assign Players", {"Spieler zuweisen", "Attribuer les joueurs", "Asignar jugadores", "Assegna giocatori"}},
++            {"Reset to defaults", {"Standard wiederherstellen", "Rétablir par défaut", "Restablecer valores", "Ripristina predefiniti"}},
++            {"Go back", {"Zurück", "Retour", "Volver", "Indietro"}},
++            {"Up", {"Oben", "Haut", "Arriba", "Su"}},
++            {"Down", {"Unten", "Bas", "Abajo", "Giù"}},
++            {"Left", {"Links", "Gauche", "Izquierda", "Sinistra"}},
++            {"Right", {"Rechts", "Droite", "Derecha", "Destra"}},
++            {"C Up", {"C-Oben", "C-Haut", "C arriba", "C su"}},
++            {"C Down", {"C-Unten", "C-Bas", "C abajo", "C giù"}},
++            {"C Left", {"C-Links", "C-Gauche", "C izquierda", "C sinistra"}},
++            {"C Right", {"C-Rechts", "C-Droite", "C derecha", "C destra"}},
++            {"D-Pad Up", {"Steuerkreuz oben", "Croix haut", "Cruceta arriba", "Croce su"}},
++            {"D-Pad Down", {"Steuerkreuz unten", "Croix bas", "Cruceta abajo", "Croce giù"}},
++            {"D-Pad Left", {"Steuerkreuz links", "Croix gauche", "Cruceta izquierda", "Croce sinistra"}},
++            {"D-Pad Right", {"Steuerkreuz rechts", "Croix droite", "Cruceta derecha", "Croce destra"}},
++            {"Toggle Menu", {"Menü öffnen/schließen", "Ouvrir/fermer le menu", "Abrir/cerrar menú", "Apri/chiudi menu"}},
++            {"Accept (Menu)", {"Bestätigen (Menü)", "Valider (menu)", "Aceptar (menú)", "Conferma (menu)"}},
++            {"Back (Menu)", {"Zurück (Menü)", "Retour (menu)", "Atrás (menú)", "Indietro (menu)"}},
++            {"Apply (Menu)", {"Übernehmen (Menü)", "Appliquer (menu)", "Aplicar (menú)", "Applica (menu)"}},
++            {"Tab Left (Menu)", {"Tab links (Menü)", "Onglet gauche (menu)", "Pestaña izquierda (menú)", "Scheda sinistra (menu)"}},
++            {"Tab Right (Menu)", {"Tab rechts (Menü)", "Onglet droite (menu)", "Pestaña derecha (menú)", "Scheda destra (menu)"}},
++            {"Fast-Forward", {"Vorspulen", "Avance rapide", "Avance rápido", "Avanti veloce"}},
++            {"Controller", {"Controller", "Manette", "Control", "Controller"}},
++            {"Profile", {"Profil", "Profil", "Perfil", "Profilo"}},
++            {"Open or close this configuration menu from in game.", {"Öffnet oder schließt dieses Menü im Spiel.", "Ouvre ou ferme ce menu en jeu.", "Abre o cierra este menú durante el juego.", "Apre o chiude questo menu durante il gioco."}},
++            {"Plays the game faster, its sound too. How fast, and whether to hold it or press it once, are on the General tab. It does nothing in online play.", {"Lässt das Spiel schneller laufen, den Ton auch. Wie schnell, und ob man die Taste hält oder einmal drückt, steht im Tab Allgemein. Online wirkt sie nicht.", "Accélère le jeu, le son aussi. La vitesse, et s'il faut maintenir ou appuyer une fois, se règlent dans l'onglet Général. Sans effet en ligne.", "Acelera el juego, también el sonido. Qué tan rápido, y si se mantiene o se presiona una vez, está en la pestaña General. No hace nada en el juego en línea.", "Velocizza il gioco, anche l'audio. Quanto, e se tenere premuto o premere una volta, è nella scheda Generale. Non ha effetto online."}},
++
++            // General tab.
++            {"Rumble Strength", {"Vibrationsstärke", "Intensité des vibrations", "Intensidad de vibración", "Intensità vibrazione"}},
++            {"Controls the strength of rumble when using a controller that supports it. <b>Setting this to zero will disable rumble.</b>", {"Stärke der Vibration bei Controllern, die sie haben. <b>Bei null ist die Vibration aus.</b>", "Intensité des vibrations sur les manettes qui en ont. <b>À zéro, les vibrations sont désactivées.</b>", "La fuerza de la vibración en los controles que la tienen. <b>En cero, la vibración se desactiva.</b>", "Intensità della vibrazione sui controller che la supportano. <b>A zero la vibrazione è disattivata.</b>"}},
++            {"Joystick Deadzone", {"Stick-Totzone", "Zone morte du stick", "Zona muerta del stick", "Zona morta dello stick"}},
++            {"Applies a deadzone to joystick inputs.", {"Kleine Stickbewegungen um die Mitte werden ignoriert.", "Ignore les petits mouvements du stick autour du centre.", "Ignora los movimientos pequeños del stick cerca del centro.", "Ignora i piccoli movimenti dello stick vicino al centro."}},
++            {"Board Movement", {"Bewegung auf dem Spielbrett", "Déplacement sur le plateau", "Movimiento en el tablero", "Movimento sul tabellone"}},
++            {"How fast the players walk from space to space on a board.<br/><b>Fast:</b> in half the time, as Mario Party 3's own Fast walking speed does, whatever the walking speed in a game's pause menu says. <b>Original:</b> as on the console.", {"Wie schnell die Spieler auf dem Spielbrett von Feld zu Feld laufen.<br/><b>Schnell:</b> in der halben Zeit, wie die schnelle Laufgeschwindigkeit von Mario Party 3, egal was im Pausemenü eingestellt ist. <b>Original:</b> wie auf der Konsole.", "La vitesse à laquelle les joueurs avancent de case en case sur le plateau.<br/><b>Rapide :</b> en deux fois moins de temps, comme la vitesse de marche rapide de Mario Party 3, quel que soit le réglage du menu pause. <b>Original :</b> comme sur la console.", "Qué tan rápido caminan los jugadores de casilla en casilla en el tablero.<br/><b>Rápido:</b> en la mitad del tiempo, como la velocidad rápida de Mario Party 3, diga lo que diga el menú de pausa. <b>Original:</b> como en la consola.", "Quanto velocemente i giocatori passano da una casella all'altra sul tabellone.<br/><b>Veloce:</b> in metà tempo, come la velocità rapida di Mario Party 3, qualunque cosa dica il menu di pausa. <b>Originale:</b> come sulla console."}},
++            {"Map Scrolling", {"Kartenbewegung", "Défilement de la carte", "Desplazamiento del mapa", "Scorrimento della mappa"}},
++            {"How fast the view moves when you look around a board's map.<br/><b>Fast:</b> twice as fast. <b>Original:</b> as on the console.", {"Wie schnell sich die Ansicht bewegt, wenn du dir die Karte ansiehst.<br/><b>Schnell:</b> doppelt so schnell. <b>Original:</b> wie auf der Konsole.", "La vitesse de la vue quand tu regardes la carte du plateau.<br/><b>Rapide :</b> deux fois plus vite. <b>Original :</b> comme sur la console.", "Qué tan rápido se mueve la vista al revisar el mapa del tablero.<br/><b>Rápido:</b> el doble de rápido. <b>Original:</b> como en la consola.", "Quanto velocemente si muove la vista quando guardi la mappa del tabellone.<br/><b>Veloce:</b> il doppio. <b>Originale:</b> come sulla console."}},
++            {"Character Models", {"Figurenmodelle", "Modèles des personnages", "Modelos de personajes", "Modelli dei personaggi"}},
++            {"Which of a character's models the game draws. Each character has a high detail model and less detailed ones, which many minigames and screens use.<br/><b>High Detail:</b> the high detail one everywhere. Takes effect from the next minigame or screen. <b>Original:</b> the one each scene picks, as on the console.", {"Welches Modell einer Figur das Spiel zeichnet. Jede Figur hat ein detailliertes und einfachere Modelle, die viele Minispiele und Bildschirme verwenden.<br/><b>Detailliert:</b> überall das detaillierte. Wirkt ab dem nächsten Minispiel oder Bildschirm. <b>Original:</b> das, das jede Szene wählt, wie auf der Konsole.", "Le modèle de personnage que le jeu affiche. Chaque personnage a un modèle détaillé et des modèles plus simples, utilisés par de nombreux mini-jeux et écrans.<br/><b>Détaillé :</b> le modèle détaillé partout. Prend effet au prochain mini-jeu ou écran. <b>Original :</b> celui que choisit chaque scène, comme sur la console.", "Qué modelo de cada personaje dibuja el juego. Cada personaje tiene un modelo detallado y otros más sencillos, que usan muchos minijuegos y pantallas.<br/><b>Alto detalle:</b> el detallado en todas partes. Se aplica desde el siguiente minijuego o pantalla. <b>Original:</b> el que elige cada escena, como en la consola.", "Quale modello di ogni personaggio disegna il gioco. Ogni personaggio ha un modello dettagliato e altri più semplici, usati da molti minigiochi e schermate.<br/><b>Dettagliato:</b> quello dettagliato ovunque. Ha effetto dal prossimo minigioco o schermata. <b>Originale:</b> quello che sceglie ogni scena, come sulla console."}},
++            {"Message Box Text", {"Text in Textfenstern", "Texte des boîtes de dialogue", "Texto de los mensajes", "Testo dei messaggi"}},
++            {"The text of a message box while the box opens and closes.<br/><b>Original:</b> drawn squashed with the box as it grows and shrinks, as on the console. <b>Hide During Animation:</b> shown once the box is fully open, and hidden as it starts to close.", {"Der Text eines Textfensters, während es sich öffnet und schließt.<br/><b>Original:</b> mit dem Fenster gestaucht, wie auf der Konsole. <b>Während Animation ausblenden:</b> erst sichtbar, wenn das Fenster ganz offen ist, und ausgeblendet, sobald es sich schließt.", "Le texte d'une boîte de dialogue pendant son ouverture et sa fermeture.<br/><b>Original :</b> écrasé avec la boîte, comme sur la console. <b>Masquer pendant l'animation :</b> affiché une fois la boîte ouverte, et masqué dès qu'elle se ferme.", "El texto de un mensaje mientras su ventana se abre y se cierra.<br/><b>Original:</b> aplastado junto con la ventana, como en la consola. <b>Ocultar durante la animación:</b> aparece cuando la ventana está abierta y se oculta en cuanto empieza a cerrarse.", "Il testo di un messaggio mentre la finestra si apre e si chiude.<br/><b>Originale:</b> schiacciato con la finestra, come sulla console. <b>Nascondi durante l'animazione:</b> appare quando la finestra è aperta e sparisce quando inizia a chiudersi."}},
++            {"Fast-Forward Speed", {"Vorspulgeschwindigkeit", "Vitesse d'avance rapide", "Velocidad de avance rápido", "Velocità avanti veloce"}},
++            {"How many times as fast the game plays with the Fast-Forward button, which is on the Controls tab.<br/>A computer that can't draw the game that fast plays it as fast as it can.", {"Wie viel schneller das Spiel mit der Vorspultaste läuft (im Tab Steuerung).<br/>Schafft die Konsole das nicht, läuft es so schnell sie kann.", "Combien de fois plus vite le jeu tourne avec le bouton d'avance rapide (onglet Commandes).<br/>Si la console n'y arrive pas, il tourne aussi vite qu'elle peut.", "Cuántas veces más rápido va el juego con el botón de avance rápido (pestaña Controles).<br/>Si la consola no alcanza esa velocidad, va lo más rápido que puede.", "Quante volte più veloce va il gioco con il tasto avanti veloce (scheda Comandi).<br/>Se la console non ci riesce, va il più veloce possibile."}},
++            {"Fast-Forward Button", {"Vorspultaste", "Bouton d'avance rapide", "Botón de avance rápido", "Tasto avanti veloce"}},
++            {"How the Fast-Forward button works.<br/><b>Hold:</b> the game is faster for as long as the button is held. <b>Toggle:</b> one press makes it faster, and the next puts it back.", {"Wie die Vorspultaste funktioniert.<br/><b>Halten:</b> schneller, solange die Taste gehalten wird. <b>Umschalten:</b> ein Druck macht es schneller, der nächste wieder normal.", "Comment fonctionne le bouton d'avance rapide.<br/><b>Maintenir :</b> plus rapide tant que le bouton est maintenu. <b>Basculer :</b> un appui accélère, le suivant revient à la normale.", "Cómo funciona el botón de avance rápido.<br/><b>Mantener:</b> más rápido mientras se mantiene presionado. <b>Alternar:</b> una pulsación lo acelera y la siguiente lo regresa.", "Come funziona il tasto avanti veloce.<br/><b>Tieni premuto:</b> più veloce finché il tasto è premuto. <b>Alterna:</b> una pressione accelera, la successiva torna normale."}},
++            {"Fast-Forward Volume", {"Lautstärke beim Vorspulen", "Volume en avance rapide", "Volumen en avance rápido", "Volume in avanti veloce"}},
++            {"How loud the game is while it is faster, as a part of the main volume on the Sound tab.<br/>Its music and sounds keep their normal speed. At 0% it is silent until it is back at the normal speed.", {"Wie laut das Spiel beim Vorspulen ist, als Teil der Gesamtlautstärke im Tab Ton.<br/>Musik und Geräusche behalten ihr normales Tempo. Bei 0% ist es still, bis es wieder normal läuft.", "Le volume du jeu en avance rapide, en part du volume principal de l'onglet Son.<br/>La musique et les sons gardent leur vitesse normale. À 0 %, silence jusqu'au retour à la vitesse normale.", "Qué tan fuerte suena el juego mientras va más rápido, como parte del volumen principal de la pestaña Sonido.<br/>La música y los sonidos conservan su velocidad normal. En 0% queda en silencio hasta volver a la velocidad normal.", "Quanto è alto il volume mentre il gioco è più veloce, come parte del volume principale della scheda Audio.<br/>Musica e suoni mantengono la velocità normale. Allo 0% è muto finché non torna alla velocità normale."}},
++            {"Skip Intro", {"Intro überspringen", "Passer l'intro", "Saltar intro", "Salta intro"}},
++            {"Starts the game on its title screen, past the logos and the opening story.", {"Startet das Spiel am Titelbildschirm, ohne Logos und Vorgeschichte.", "Démarre le jeu à l'écran titre, sans les logos ni l'histoire d'introduction.", "Empieza el juego en la pantalla de título, sin los logos ni la historia del inicio.", "Avvia il gioco alla schermata del titolo, senza loghi e storia iniziale."}},
++            {"Language", {"Sprache", "Langue", "Idioma", "Lingua"}},
++            {"The language of the game's text, from the European ROM beside the game. <recomp-color primary>Auto</recomp-color> follows the console's language (German or French, otherwise English). Pictures with words in them stay in English.", {"Die Sprache der Spieltexte, aus der europäischen ROM neben dem Spiel. <recomp-color primary>Auto</recomp-color> folgt der Konsolensprache (Deutsch oder Französisch, sonst Englisch). Bilder mit Text bleiben auf Englisch.", "La langue des textes du jeu, tirée de la ROM européenne placée à côté. <recomp-color primary>Auto</recomp-color> suit la langue de la console (allemand ou français, sinon anglais). Les images avec du texte restent en anglais.", "El idioma de los textos del juego, de la ROM europea junto al juego. <recomp-color primary>Auto</recomp-color> sigue el idioma de la consola (alemán o francés; si no, inglés). Las imágenes con palabras se quedan en inglés.", "La lingua dei testi del gioco, dalla ROM europea accanto al gioco. <recomp-color primary>Auto</recomp-color> segue la lingua della console (tedesco o francese, altrimenti inglese). Le immagini con scritte restano in inglese."}},
++            {"The language of the game's text, from the European ROM beside the game. <recomp-color primary>Auto</recomp-color> follows the console's language (German, French or Spanish, otherwise English). Pictures with words in them stay in English.", {"Die Sprache der Spieltexte, aus der europäischen ROM neben dem Spiel. <recomp-color primary>Auto</recomp-color> folgt der Konsolensprache (Deutsch, Französisch oder Spanisch, sonst Englisch). Bilder mit Text bleiben auf Englisch.", "La langue des textes du jeu, tirée de la ROM européenne placée à côté. <recomp-color primary>Auto</recomp-color> suit la langue de la console (allemand, français ou espagnol, sinon anglais). Les images avec du texte restent en anglais.", "El idioma de los textos del juego, de la ROM europea junto al juego. <recomp-color primary>Auto</recomp-color> sigue el idioma de la consola (alemán, francés o español; si no, inglés). Las imágenes con palabras se quedan en inglés.", "La lingua dei testi del gioco, dalla ROM europea accanto al gioco. <recomp-color primary>Auto</recomp-color> segue la lingua della console (tedesco, francese o spagnolo, altrimenti inglese). Le immagini con scritte restano in inglese."}},
++            {"The language of the game's text, from the European ROM beside the game. <recomp-color primary>Auto</recomp-color> follows the console's language (German, French, Spanish or Italian, otherwise English). Pictures with words in them stay in English.", {"Die Sprache der Spieltexte, aus der europäischen ROM neben dem Spiel. <recomp-color primary>Auto</recomp-color> folgt der Konsolensprache (Deutsch, Französisch, Spanisch oder Italienisch, sonst Englisch). Bilder mit Text bleiben auf Englisch.", "La langue des textes du jeu, tirée de la ROM européenne placée à côté. <recomp-color primary>Auto</recomp-color> suit la langue de la console (allemand, français, espagnol ou italien, sinon anglais). Les images avec du texte restent en anglais.", "El idioma de los textos del juego, de la ROM europea junto al juego. <recomp-color primary>Auto</recomp-color> sigue el idioma de la consola (alemán, francés, español o italiano; si no, inglés). Las imágenes con palabras se quedan en inglés.", "La lingua dei testi del gioco, dalla ROM europea accanto al gioco. <recomp-color primary>Auto</recomp-color> segue la lingua della console (tedesco, francese, spagnolo o italiano, altrimenti inglese). Le immagini con scritte restano in inglese."}},
++            {"Button Prompts", {"Tastensymbole", "Boutons affichés", "Botones en pantalla", "Tasti a schermo"}},
++            {"The buttons the game shows on screen. <recomp-color primary>Switch</recomp-color> shows the controller you play with: a Switch controller's buttons, a GameCube controller's on Nintendo's adapter, and the game's own N64 ones on the Nintendo Switch Online N64 controller. <recomp-color primary>Original</recomp-color> always shows the N64 controller's.", {"Die Tasten, die das Spiel anzeigt. <recomp-color primary>Switch</recomp-color> zeigt den Controller, mit dem du spielst: die Tasten eines Switch-Controllers, eines GameCube-Controllers am Nintendo-Adapter und die N64-Tasten des Spiels beim N64-Controller von Nintendo Switch Online. <recomp-color primary>Original</recomp-color> zeigt immer die des N64-Controllers.", "Les boutons que le jeu affiche. <recomp-color primary>Switch</recomp-color> montre la manette avec laquelle tu joues : les boutons d'une manette Switch, ceux d'une manette GameCube sur l'adaptateur Nintendo, et ceux de la N64 du jeu avec la manette N64 de Nintendo Switch Online. <recomp-color primary>Original</recomp-color> montre toujours ceux de la manette N64.", "Los botones que muestra el juego. <recomp-color primary>Switch</recomp-color> muestra el control con el que juegas: los botones de un control de Switch, los de un control de GameCube en el adaptador de Nintendo, y los de N64 del juego con el control de N64 de Nintendo Switch Online. <recomp-color primary>Original</recomp-color> siempre muestra los del control de N64.", "I tasti che il gioco mostra. <recomp-color primary>Switch</recomp-color> mostra il controller con cui giochi: i tasti di un controller Switch, quelli di un controller GameCube sull'adattatore Nintendo e quelli N64 del gioco con il controller N64 di Nintendo Switch Online. <recomp-color primary>Originale</recomp-color> mostra sempre quelli del controller N64."}},
++            {"Check for Updates", {"Nach Updates suchen", "Rechercher des mises à jour", "Buscar actualizaciones", "Cerca aggiornamenti"}},
++            {"At each start, asks GitHub whether a newer version of the Switch port is out, and says so if it is.", {"Fragt bei jedem Start bei GitHub, ob es eine neuere Version des Switch-Ports gibt, und sagt es dann.", "À chaque démarrage, demande à GitHub si une nouvelle version du portage Switch est sortie, et le signale.", "En cada inicio pregunta a GitHub si salió una versión nueva del port de Switch, y avisa si la hay.", "A ogni avvio chiede a GitHub se è uscita una nuova versione del port per Switch, e lo segnala."}},
++            {"Update available", {"Update verfügbar", "Mise à jour disponible", "Actualización disponible", "Aggiornamento disponibile"}},
++            {"Video Capture", {"Videoaufnahme", "Capture vidéo", "Captura de video", "Cattura video"}},
++            {"Lets the Capture button record the last 30 seconds of play when held. Recording keeps about 96 MB of memory: turned off, that memory is free from the next start.", {"Gedrückt gehalten nimmt die Aufnahmetaste die letzten 30 Sekunden auf. Das belegt etwa 96 MB Speicher: ausgeschaltet ist er ab dem nächsten Start frei.", "Maintenir le bouton Capture enregistre les 30 dernières secondes de jeu. Cela occupe environ 96 Mo de mémoire : désactivé, elle est libérée au prochain démarrage.", "Al mantener el botón de captura se graban los últimos 30 segundos de juego. Grabar ocupa unos 96 MB de memoria: si lo apagas, esa memoria queda libre desde el siguiente inicio.", "Tenendo premuto il tasto Cattura registra gli ultimi 30 secondi di gioco. Occupa circa 96 MB di memoria: disattivato, si libera dal prossimo avvio."}},
++            {"Faster GPU in Handheld", {"Schnellere GPU im Handheld-Modus", "GPU plus rapide en mode portable", "GPU más rápida en portátil", "GPU più veloce in modalità portatile"}},
++            {"In handheld mode, runs the GPU at 460.8 MHz on the battery and at 768 MHz, the speed it has docked, while a charger is connected, so the frame rate holds steadier. Docked, the GPU always runs at full speed.", {"Im Handheld-Modus läuft die GPU mit Akku auf 460,8 MHz und mit Ladegerät auf 768 MHz, wie im TV-Modus, damit die Bildrate stabiler bleibt. Im TV-Modus läuft die GPU immer mit voller Geschwindigkeit.", "En mode portable, le GPU tourne à 460,8 MHz sur batterie et à 768 MHz, sa vitesse en mode TV, avec un chargeur branché, pour une fréquence d'images plus stable. En mode TV, le GPU est toujours à pleine vitesse.", "En modo portátil, la GPU va a 460.8 MHz con batería y a 768 MHz, la velocidad que tiene en el dock, con el cargador conectado, para que los fps se mantengan más estables. En el dock la GPU siempre va a toda velocidad.", "In modalità portatile la GPU va a 460,8 MHz a batteria e a 768 MHz, la velocità della modalità TV, con il caricatore collegato, così il frame rate resta più stabile. In modalità TV la GPU va sempre alla massima velocità."}},
++            {"FPS Counter", {"FPS-Anzeige", "Compteur d'images", "Contador de FPS", "Contatore FPS"}},
++            {"Shows the frames drawn each second in the top left corner of the screen.", {"Zeigt oben links die pro Sekunde gezeichneten Bilder.", "Affiche en haut à gauche les images dessinées par seconde.", "Muestra arriba a la izquierda los cuadros dibujados por segundo.", "Mostra in alto a sinistra i fotogrammi disegnati al secondo."}},
++            {"Input Lag", {"Eingabeverzögerung", "Latence", "Retraso de entrada", "Ritardo di input"}},
++            {"How soon what you press shows on screen.<br/><b>Reduced:</b> each frame is shown at the screen's next refresh after the game has drawn it. <b>Original:</b> each frame waits for the console's screen refreshes, as on the console.", {"Wie schnell eine Eingabe auf dem Bildschirm erscheint.<br/><b>Verringert:</b> jedes Bild erscheint beim nächsten Bildaufbau, nachdem das Spiel es gezeichnet hat. <b>Original:</b> jedes Bild wartet auf die Bildaufbauten der Konsole, wie auf der Konsole.", "Le délai avant que ce que tu appuies s'affiche.<br/><b>Réduite :</b> chaque image s'affiche au rafraîchissement suivant après avoir été dessinée. <b>Original :</b> chaque image attend les rafraîchissements de la console, comme sur la console.", "Qué tan pronto se ve en pantalla lo que presionas.<br/><b>Reducido:</b> cada cuadro se muestra en el siguiente refresco de pantalla después de dibujarse. <b>Original:</b> cada cuadro espera los refrescos de la consola, como en la consola.", "Quanto presto si vede sullo schermo ciò che premi.<br/><b>Ridotto:</b> ogni fotogramma appare al successivo aggiornamento dello schermo dopo essere stato disegnato. <b>Originale:</b> ogni fotogramma attende gli aggiornamenti della console, come sulla console."}},
++            {"Background Colors", {"Hintergrundfarben", "Couleurs de l'arrière-plan", "Colores del fondo", "Colori dello sfondo"}},
++            {"The colors of a board's background.<br/><b>Full Color:</b> every color the game stores for the picture, so skies and shadows blend smoothly. <b>Original:</b> the fewer colors the console shows, in visible steps.", {"Die Farben des Spielbrett-Hintergrunds.<br/><b>Alle Farben:</b> jede Farbe, die das Spiel für das Bild speichert, für weiche Himmel und Schatten. <b>Original:</b> die wenigeren Farben der Konsole, in sichtbaren Stufen.", "Les couleurs de l'arrière-plan d'un plateau.<br/><b>Toutes les couleurs :</b> chaque couleur stockée par le jeu, pour des ciels et ombres fluides. <b>Original :</b> les couleurs moins nombreuses de la console, par paliers visibles.", "Los colores del fondo de un tablero.<br/><b>Todos los colores:</b> todos los que el juego guarda para la imagen, para que cielos y sombras se vean suaves. <b>Original:</b> los menos colores que muestra la consola, en escalones visibles.", "I colori dello sfondo di un tabellone.<br/><b>Tutti i colori:</b> ogni colore salvato dal gioco, per cieli e ombre sfumati. <b>Originale:</b> i colori più pochi della console, a gradini visibili."}},
++            {"Console Grain", {"Konsolenrauschen", "Grain de la console", "Grano de la consola", "Grana della console"}},
++            {"The fine grain the console draws over some 3D and effects, such as the Millennium Star's burst.<br/><b>On:</b> drawn as on the console, a console pixel big. <b>Off:</b> a smooth picture.", {"Das feine Rauschen, das die Konsole über manche 3D-Grafik und Effekte legt, etwa den Ausbruch des Millennium-Sterns.<br/><b>An:</b> wie auf der Konsole, einen Konsolenpixel groß. <b>Aus:</b> ein glattes Bild.", "Le grain fin que la console dessine sur certains effets et éléments 3D, comme l'éclat de l'Étoile du Millénaire.<br/><b>Activé :</b> comme sur la console, de la taille d'un pixel console. <b>Désactivé :</b> une image lisse.", "El grano fino que la consola dibuja sobre algunos efectos y 3D, como el destello de la Estrella del Milenio.<br/><b>Activado:</b> como en la consola, del tamaño de un píxel de la consola. <b>Desactivado:</b> una imagen lisa.", "La grana fine che la console disegna su alcuni effetti e oggetti 3D, come l'esplosione della Stella del Millennio.<br/><b>Attivato:</b> come sulla console, grande un pixel della console. <b>Disattivato:</b> un'immagine liscia."}},
++            {"New Characters", {"Neue Figuren", "Nouveaux personnages", "Personajes nuevos", "Nuovi personaggi"}},
++            {"Startup Logos", {"Logos beim Start", "Logos au démarrage", "Logos de inicio", "Loghi iniziali"}},
++            {"What comes before the title screen.<br/><b>Original:</b> the logos and the opening movie, as on the console. <b>Skip:</b> the game starts at the title screen.", {"Was vor dem Titelbildschirm kommt.<br/><b>Original:</b> die Logos und der Vorspann, wie auf der Konsole. <b>Überspringen:</b> das Spiel startet am Titelbildschirm.", "Ce qui précède l'écran titre.<br/><b>Original :</b> les logos et la cinématique d'ouverture, comme sur la console. <b>Passer :</b> le jeu démarre à l'écran titre.", "Lo que viene antes de la pantalla de título.<br/><b>Original:</b> los logos y la película inicial, como en la consola. <b>Saltar:</b> el juego empieza en la pantalla de título.", "Ciò che viene prima della schermata del titolo.<br/><b>Originale:</b> i loghi e il filmato iniziale, come sulla console. <b>Salta:</b> il gioco parte dalla schermata del titolo."}},
++            {"Mode Rules", {"Modusregeln", "Règles des modes", "Reglas de los modos", "Regole delle modalità"}},
++            {"Board Introduction", {"Spielbrett-Einführung", "Présentation du plateau", "Presentación del tablero", "Presentazione del tabellone"}},
++            {"Quick Bank", {"Schnelle Bank", "Banque rapide", "Banco rápido", "Banca rapida"}},
++            {"Quick Shop", {"Schneller Laden", "Boutique rapide", "Tienda rápida", "Negozio rapido"}},
++            {"Quick Boo", {"Schneller Buu Huu", "Boo rapide", "Boo rápido", "Boo rapido"}},
++            {"Rewind and Save States", {"Zurückspulen und Speicherstände", "Retour arrière et sauvegardes d'état", "Rebobinar y estados guardados", "Riavvolgimento e stati salvati"}},
++
++            // Graphics tab.
++            {"Resolution", {"Auflösung", "Résolution", "Resolución", "Risoluzione"}},
++            {"Resolution (Handheld)", {"Auflösung (Handheld)", "Résolution (portable)", "Resolución (portátil)", "Risoluzione (portatile)"}},
++            {"Resolution (Docked)", {"Auflösung (TV)", "Résolution (TV)", "Resolución (dock)", "Risoluzione (TV)"}},
++            {"Sets the output resolution of the game. <recomp-color primary>Original</recomp-color> matches the game's original 240p resolution. <recomp-color primary>Original 2x</recomp-color> will render at 480p. <recomp-color primary>Auto</recomp-color> will scale based on the game window's resolution.", {"Die Auflösung, in der das Spiel gezeichnet wird. <recomp-color primary>Original</recomp-color> ist die ursprüngliche 240p-Auflösung. <recomp-color primary>Original 2x</recomp-color> zeichnet in 480p. <recomp-color primary>Auto</recomp-color> richtet sich nach dem Bildschirm.", "La résolution de rendu du jeu. <recomp-color primary>Original</recomp-color> est la résolution 240p d'origine. <recomp-color primary>Original 2x</recomp-color> rend en 480p. <recomp-color primary>Auto</recomp-color> s'adapte à l'écran.", "La resolución a la que se dibuja el juego. <recomp-color primary>Original</recomp-color> es la resolución original de 240p. <recomp-color primary>Original 2x</recomp-color> dibuja a 480p. <recomp-color primary>Auto</recomp-color> se ajusta a la pantalla.", "La risoluzione con cui viene disegnato il gioco. <recomp-color primary>Originale</recomp-color> è la risoluzione originale a 240p. <recomp-color primary>Originale 2x</recomp-color> disegna a 480p. <recomp-color primary>Auto</recomp-color> si adatta allo schermo."}},
++            {"The resolution while the console is docked; the one above is used in handheld mode. <recomp-color primary>Original</recomp-color> is 240p, <recomp-color primary>Original 2x</recomp-color> 480p and <recomp-color primary>Auto</recomp-color> the screen's native 1080p.", {"Die Auflösung im TV-Modus; die obere gilt im Handheld-Modus. <recomp-color primary>Original</recomp-color> ist 240p, <recomp-color primary>Original 2x</recomp-color> 480p und <recomp-color primary>Auto</recomp-color> die native 1080p-Auflösung.", "La résolution en mode TV ; celle du dessus sert en mode portable. <recomp-color primary>Original</recomp-color> est 240p, <recomp-color primary>Original 2x</recomp-color> 480p et <recomp-color primary>Auto</recomp-color> le 1080p natif de l'écran.", "La resolución con la consola en el dock; la de arriba se usa en modo portátil. <recomp-color primary>Original</recomp-color> es 240p, <recomp-color primary>Original 2x</recomp-color> 480p y <recomp-color primary>Auto</recomp-color> los 1080p nativos de la pantalla.", "La risoluzione in modalità TV; quella sopra vale in modalità portatile. <recomp-color primary>Originale</recomp-color> è 240p, <recomp-color primary>Originale 2x</recomp-color> 480p e <recomp-color primary>Auto</recomp-color> i 1080p nativi dello schermo."}},
++            {"Aspect Ratio", {"Seitenverhältnis", "Format d'image", "Relación de aspecto", "Proporzioni"}},
++            {"Sets the horizontal aspect ratio. <recomp-color primary>Original</recomp-color> uses the game's original 4:3 aspect ratio. <recomp-color primary>Expand</recomp-color> will adjust to match the game window's aspect ratio.", {"Das Seitenverhältnis. <recomp-color primary>Original</recomp-color> nutzt das ursprüngliche 4:3. <recomp-color primary>Erweitern</recomp-color> passt sich dem Bildschirm an.", "Le format de l'image. <recomp-color primary>Original</recomp-color> utilise le 4:3 d'origine. <recomp-color primary>Étendre</recomp-color> s'adapte à l'écran.", "La relación de aspecto. <recomp-color primary>Original</recomp-color> usa el 4:3 original del juego. <recomp-color primary>Expandir</recomp-color> se ajusta a la pantalla.", "Le proporzioni dell'immagine. <recomp-color primary>Originale</recomp-color> usa il 4:3 originale. <recomp-color primary>Espandi</recomp-color> si adatta allo schermo."}},
++            {"Framerate", {"Bildrate", "Fréquence d'images", "Cuadros por segundo", "Frame rate"}},
++            {"HUD Placement", {"HUD-Position", "Position de l'interface", "Posición del HUD", "Posizione dell'HUD"}},
++            {"Adjusts the placement of HUD elements to fit the selected aspect ratio. <recomp-color primary>Expand</recomp-color> will use the aspect ratio of the game's output window.", {"Passt die Position der Anzeigen an das Seitenverhältnis an. <recomp-color primary>Erweitern</recomp-color> nutzt das Seitenverhältnis des Bildschirms.", "Adapte la position de l'interface au format choisi. <recomp-color primary>Étendre</recomp-color> utilise le format de l'écran.", "Ajusta la posición de los elementos del HUD a la relación de aspecto elegida. <recomp-color primary>Expandir</recomp-color> usa la de la pantalla.", "Adatta la posizione dell'HUD alle proporzioni scelte. <recomp-color primary>Espandi</recomp-color> usa quelle dello schermo."}},
++            {"Texture LOD", {"Textur-Detailstufe", "Niveau de détail des textures", "Detalle de texturas", "Dettaglio texture"}},
++            {"Sets how far away textures switch to their smaller, softer mip-map levels. <recomp-color primary>Sharp</recomp-color> switches them by the output resolution, so distant textures stay sharp at high resolutions. <recomp-color primary>Original</recomp-color> switches them where the N64 did at 240p, so distant ground softens into the game's fog as it was made to.", {"Ab welcher Entfernung Texturen zu kleineren, weicheren Mipmap-Stufen wechseln. <recomp-color primary>Scharf</recomp-color> richtet sich nach der Auflösung, ferne Texturen bleiben scharf. <recomp-color primary>Original</recomp-color> wechselt wie das N64 bei 240p, ferner Boden verschwimmt im Nebel wie vorgesehen.", "La distance à laquelle les textures passent à des niveaux mip-map plus petits et doux. <recomp-color primary>Net</recomp-color> suit la résolution, les textures lointaines restent nettes. <recomp-color primary>Original</recomp-color> les change comme la N64 en 240p, le sol lointain se fond dans le brouillard comme prévu.", "A qué distancia las texturas pasan a sus niveles de mip-map más pequeños y suaves. <recomp-color primary>Nítido</recomp-color> lo decide por la resolución, así las texturas lejanas se ven nítidas. <recomp-color primary>Original</recomp-color> lo hace donde el N64 a 240p, así el suelo lejano se difumina en la niebla como se diseñó.", "A che distanza le texture passano ai livelli mip-map più piccoli e morbidi. <recomp-color primary>Nitido</recomp-color> segue la risoluzione, le texture lontane restano nitide. <recomp-color primary>Originale</recomp-color> come l'N64 a 240p, il terreno lontano sfuma nella nebbia come previsto."}},
++            {"Texture Filtering", {"Texturfilterung", "Filtrage des textures", "Filtrado de texturas", "Filtro texture"}},
++            {"Sets how textures are smoothed when drawn. Games mix two kinds: most sprites and backgrounds are sharp, while some, and most 3D models, are smoothed. <recomp-color primary>Original</recomp-color> draws each as the game does, sharp or smoothed. <recomp-color primary>Nearest</recomp-color> draws every texture sharp, its pixels kept square, 3D models' too.", {"Wie Texturen geglättet werden. Spiele mischen zwei Arten: die meisten Sprites und Hintergründe sind scharf, manche und die meisten 3D-Modelle geglättet. <recomp-color primary>Original</recomp-color> zeichnet jede wie das Spiel. <recomp-color primary>Nächster</recomp-color> zeichnet jede Textur scharf mit quadratischen Pixeln, auch bei 3D-Modellen.", "La façon dont les textures sont lissées. Les jeux mélangent deux types : la plupart des sprites et fonds sont nets, certains et la plupart des modèles 3D sont lissés. <recomp-color primary>Original</recomp-color> dessine chacune comme le jeu. <recomp-color primary>Plus proche</recomp-color> dessine toutes les textures nettes, pixels carrés, modèles 3D compris.", "Cómo se suavizan las texturas al dibujarse. Los juegos mezclan dos tipos: la mayoría de sprites y fondos son nítidos, y algunos, junto con casi todos los modelos 3D, se suavizan. <recomp-color primary>Original</recomp-color> dibuja cada una como el juego. <recomp-color primary>Nearest</recomp-color> dibuja todas nítidas, con píxeles cuadrados, también en los modelos 3D.", "Come vengono smussate le texture. I giochi ne mescolano due tipi: la maggior parte di sprite e sfondi è nitida, alcuni e quasi tutti i modelli 3D sono smussati. <recomp-color primary>Originale</recomp-color> disegna ciascuna come il gioco. <recomp-color primary>Nearest</recomp-color> le disegna tutte nitide, pixel quadrati, anche sui modelli 3D."}},
++            {"See-Through Models", {"Durchsichtige Modelle", "Modèles transparents", "Modelos transparentes", "Modelli trasparenti"}},
++            {"2D Backgrounds", {"2D-Hintergründe", "Arrière-plans 2D", "Fondos 2D", "Sfondi 2D"}},
++            {"HD Textures", {"HD-Texturen", "Textures HD", "Texturas HD", "Texture HD"}},
++            {"Loads the RT64 texture packs in the textures folder beside the game (sd:/switch/{app}/textures), each a folder with its rt64.json or an .rtz file. <recomp-color primary>Docked Only</recomp-color> leaves them out in handheld mode, where the console has less memory and a slower GPU to spare.", {"Lädt die RT64-Texturpakete im Ordner textures neben dem Spiel (sd:/switch/{app}/textures), jedes ein Ordner mit rt64.json oder eine .rtz-Datei. <recomp-color primary>Nur TV-Modus</recomp-color> lässt sie im Handheld-Modus weg, wo die Konsole weniger Speicher und eine langsamere GPU hat.", "Charge les packs de textures RT64 du dossier textures à côté du jeu (sd:/switch/{app}/textures), chacun un dossier avec son rt64.json ou un fichier .rtz. <recomp-color primary>Mode TV seulement</recomp-color> les retire en mode portable, où la console a moins de mémoire et un GPU plus lent.", "Carga los paquetes de texturas de RT64 de la carpeta textures junto al juego (sd:/switch/{app}/textures), cada uno una carpeta con su rt64.json o un archivo .rtz. <recomp-color primary>Solo en dock</recomp-color> no los usa en modo portátil, donde la consola tiene menos memoria y una GPU más lenta.", "Carica i pacchetti di texture RT64 della cartella textures accanto al gioco (sd:/switch/{app}/textures), ognuno una cartella con il suo rt64.json o un file .rtz. <recomp-color primary>Solo modalità TV</recomp-color> li esclude in modalità portatile, dove la console ha meno memoria e una GPU più lenta."}},
++
++            // Sound tab.
++            {"Main Volume", {"Gesamtlautstärke", "Volume principal", "Volumen principal", "Volume principale"}},
++            {"Controls the main volume of the game.", {"Die Gesamtlautstärke des Spiels.", "Le volume principal du jeu.", "El volumen principal del juego.", "Il volume principale del gioco."}},
++
++            {"How a 2D picture of the screen's size, behind a menu, a board's opening or a results screen, is shown in widescreen, and the minigames played on such a picture (Looney Lumberjacks' river bank, Coffin Congestion's room and others), zoomed with the players on it, and Rainbow Run's sky, zoomed behind its 3D. A minigame's or a board's own picture, the logos and the title are otherwise left as they are.<br/><b>Original (4:3):</b> keeps the whole picture, with black bars at the sides. <b>Zoom to Fill:</b> zooms in to fill the window's width, cutting off some of the top and bottom.",
++             {"Wie ein bildschirmgroßes 2D-Bild hinter einem Menü, einer Spielbrett-Eröffnung oder einem Ergebnisbildschirm im Breitbild gezeigt wird, dazu die Minispiele auf so einem Bild (Ufer bei Looney Lumberjacks, Raum bei Coffin Congestion und andere), mit den Spielern gezoomt, und der Himmel von Rainbow Run hinter dem 3D. Eigene Bilder von Minispielen oder Spielbrettern, die Logos und der Titel bleiben sonst wie sie sind.<br/><b>Original (4:3):</b> das ganze Bild, mit schwarzen Balken an den Seiten. <b>Füllend zoomen:</b> füllt die Breite, oben und unten wird etwas abgeschnitten.",
++              "Comment une image 2D de la taille de l'écran, derrière un menu, l'ouverture d'un plateau ou un écran de résultats, s'affiche en écran large, ainsi que les mini-jeux joués sur une telle image (la rive de Looney Lumberjacks, la pièce de Coffin Congestion et d'autres), zoomés avec les joueurs, et le ciel de Rainbow Run derrière sa 3D. Les images propres aux mini-jeux et plateaux, les logos et le titre restent tels quels.<br/><b>Original (4:3) :</b> l'image entière, avec des bandes noires sur les côtés. <b>Zoom pour remplir :</b> remplit la largeur en coupant un peu en haut et en bas.",
++              "Cómo se muestra en pantalla ancha una imagen 2D del tamaño de la pantalla, detrás de un menú, la apertura de un tablero o una pantalla de resultados, y los minijuegos que se juegan sobre una imagen así (la orilla de Looney Lumberjacks, el cuarto de Coffin Congestion y otros), ampliados con los jugadores encima, y el cielo de Rainbow Run, ampliado detrás de su 3D. Las imágenes propias de un minijuego o tablero, los logos y el título se quedan como están.<br/><b>Original (4:3):</b> la imagen completa, con barras negras a los lados. <b>Ampliar para llenar:</b> llena el ancho de la ventana, recortando un poco arriba y abajo.",
++              "Come viene mostrata in widescreen un'immagine 2D grande quanto lo schermo, dietro un menu, l'apertura di un tabellone o una schermata dei risultati, e i minigiochi giocati su un'immagine così (la riva di Looney Lumberjacks, la stanza di Coffin Congestion e altri), ingranditi con i giocatori, e il cielo di Rainbow Run dietro il suo 3D. Le immagini proprie di minigiochi e tabelloni, i loghi e il titolo restano come sono.<br/><b>Originale (4:3):</b> l'immagine intera, con bande nere ai lati. <b>Zoom per riempire:</b> riempie la larghezza tagliando un po' in alto e in basso."}},
++            {"How 4:3 2D background artwork is displayed in widescreen.<br/><b>Zoom to Fill:</b> zooms 2D backgrounds to fill widescreen displays. <b>4:3:</b> keeps 2D backgrounds in their original uncropped 4:3 framing.",
++             {"Wie 4:3-Hintergrundbilder im Breitbild gezeigt werden.<br/><b>Füllend zoomen:</b> vergrößert sie auf Bildschirmbreite. <b>4:3:</b> behält das ursprüngliche, unbeschnittene 4:3-Bild.",
++              "Comment les arrière-plans 2D en 4:3 s'affichent en écran large.<br/><b>Zoom pour remplir :</b> les agrandit pour remplir l'écran. <b>4:3 :</b> garde le cadrage 4:3 d'origine, sans recadrage.",
++              "Cómo se muestran en pantalla ancha los fondos 2D en 4:3.<br/><b>Ampliar para llenar:</b> los amplía hasta llenar la pantalla. <b>4:3:</b> conserva el encuadre 4:3 original, sin recortes.",
++              "Come vengono mostrati in widescreen gli sfondi 2D in 4:3.<br/><b>Zoom per riempire:</b> li ingrandisce fino a riempire lo schermo. <b>4:3:</b> mantiene l'inquadratura 4:3 originale, senza tagli."}},
++            {"How a model the game draws see-through is drawn, such as what stands under Crane Game's beam, and the light the beam casts on the pipe.<br/><b>Smooth:</b> each pixel shows the model's nearest surface, blended once. <b>Original:</b> as on the console, where its surfaces overlap, at its seams and edges, it is blended twice, which draws light and dark lines over it, at a higher resolution as wide as at the console's.",
++             {"Wie durchsichtig gezeichnete Modelle aussehen, etwa was unter dem Strahl des Greifautomaten steht und das Licht des Strahls auf dem Rohr.<br/><b>Weich:</b> jeder Pixel zeigt die nächste Fläche, einmal überblendet. <b>Original:</b> wie auf der Konsole: wo sich Flächen überlappen, an Nähten und Kanten, wird doppelt überblendet, was helle und dunkle Linien zeichnet, bei höherer Auflösung so breit wie auf der Konsole.",
++              "Comment sont dessinés les modèles transparents, comme ce qui se trouve sous le rayon du jeu de la grue et la lumière du rayon sur le tuyau.<br/><b>Lisse :</b> chaque pixel montre la surface la plus proche, mélangée une fois. <b>Original :</b> comme sur la console : là où les surfaces se chevauchent, aux jointures et aux bords, elles sont mélangées deux fois, ce qui trace des lignes claires et sombres, aussi larges qu'à la résolution de la console.",
++              "Cómo se dibuja un modelo que el juego hace transparente, como lo que está bajo el rayo del juego de la grúa y la luz que el rayo proyecta sobre el tubo.<br/><b>Suave:</b> cada píxel muestra la superficie más cercana, mezclada una vez. <b>Original:</b> como en la consola: donde sus superficies se enciman, en sus uniones y bordes, se mezcla dos veces, lo que dibuja líneas claras y oscuras, a mayor resolución tan anchas como en la consola.",
++              "Come vengono disegnati i modelli trasparenti, come ciò che sta sotto il raggio del gioco della gru e la luce del raggio sul tubo.<br/><b>Morbido:</b> ogni pixel mostra la superficie più vicina, fusa una volta. <b>Originale:</b> come sulla console: dove le superfici si sovrappongono, alle giunture e ai bordi, vengono fuse due volte, disegnando linee chiare e scure, larghe come alla risoluzione della console."}},
++            {"Lets you take the game back: hold Rewind to go back through the last minutes, or keep a moment with Save State and return to it with Load State. The buttons are on the Controls tab.<br/>It takes effect the next time the game starts. What is kept is gone when the game closes, and online play has none of it.",
++             {"Damit kannst du das Spiel zurücknehmen: Zurückspulen halten, um die letzten Minuten zurückzugehen, oder mit Zustand speichern einen Moment festhalten und mit Zustand laden zurückkehren. Die Tasten stehen im Tab Steuerung.<br/>Wirkt ab dem nächsten Start. Gespeichertes geht beim Schließen verloren, online gibt es nichts davon.",
++              "Permet de revenir en arrière : maintiens Retour arrière pour remonter les dernières minutes, ou garde un moment avec Sauvegarder l'état et reviens-y avec Charger l'état. Les boutons sont dans l'onglet Commandes.<br/>Prend effet au prochain démarrage. Ce qui est gardé disparaît à la fermeture du jeu, et rien de tout ça en ligne.",
++              "Te deja regresar el juego: mantén Rebobinar para volver por los últimos minutos, o guarda un momento con Guardar estado y vuelve a él con Cargar estado. Los botones están en la pestaña Controles.<br/>Se aplica la próxima vez que abras el juego. Lo guardado se pierde al cerrar el juego, y en línea no hay nada de esto.",
++              "Ti permette di tornare indietro: tieni premuto Riavvolgi per ripercorrere gli ultimi minuti, oppure tieni un momento con Salva stato e tornaci con Carica stato. I tasti sono nella scheda Comandi.<br/>Ha effetto dal prossimo avvio. Ciò che è salvato si perde alla chiusura del gioco, e online non c'è nulla di tutto ciò."}},
++            {"Rewind", {"Zurückspulen", "Retour arrière", "Rebobinar", "Riavvolgi"}},
++            {"Save State", {"Zustand speichern", "Sauvegarder l'état", "Guardar estado", "Salva stato"}},
++            {"Load State", {"Zustand laden", "Charger l'état", "Cargar estado", "Carica stato"}},
++            {"Takes the game back for as long as it is held, faster after a while. It needs Rewind and Save States on the General tab.", {"Spult das Spiel zurück, solange die Taste gehalten wird, nach einer Weile schneller. Braucht Zurückspulen und Speicherstände im Tab Allgemein.", "Fait reculer le jeu tant que le bouton est maintenu, plus vite au bout d'un moment. Nécessite Retour arrière et sauvegardes d'état dans l'onglet Général.", "Regresa el juego mientras se mantiene presionado, más rápido después de un rato. Necesita Rebobinar y estados guardados en la pestaña General.", "Riavvolge il gioco finché è tenuto premuto, più veloce dopo un po'. Richiede Riavvolgimento e stati salvati nella scheda Generale."}},
++            {"Keeps this moment of the game, in place of the one kept before, until the game closes. It needs Rewind and Save States on the General tab.", {"Hält diesen Moment fest, anstelle des vorherigen, bis das Spiel geschlossen wird. Braucht Zurückspulen und Speicherstände im Tab Allgemein.", "Garde ce moment du jeu, à la place du précédent, jusqu'à la fermeture du jeu. Nécessite Retour arrière et sauvegardes d'état dans l'onglet Général.", "Guarda este momento del juego, en lugar del anterior, hasta que se cierre el juego. Necesita Rebobinar y estados guardados en la pestaña General.", "Tiene questo momento del gioco, al posto del precedente, fino alla chiusura. Richiede Riavvolgimento e stati salvati nella scheda Generale."}},
++            {"Goes back to the moment kept with Save State. It needs Rewind and Save States on the General tab.", {"Kehrt zum mit Zustand speichern festgehaltenen Moment zurück. Braucht Zurückspulen und Speicherstände im Tab Allgemein.", "Revient au moment gardé avec Sauvegarder l'état. Nécessite Retour arrière et sauvegardes d'état dans l'onglet Général.", "Vuelve al momento guardado con Guardar estado. Necesita Rebobinar y estados guardados en la pestaña General.", "Torna al momento tenuto con Salva stato. Richiede Riavvolgimento e stati salvati nella scheda Generale."}},
++            {"In the recomp interface, performs the action for the currently highlighted item. Like pressing a button, or toggling a switch.", {"Führt im Menü die Aktion des markierten Eintrags aus, etwa eine Schaltfläche drücken oder einen Schalter umlegen.", "Dans le menu, valide l'élément sélectionné, comme appuyer sur un bouton ou basculer un interrupteur.", "En el menú, realiza la acción del elemento resaltado, como presionar un botón o cambiar un interruptor.", "Nel menu, esegue l'azione dell'elemento evidenziato, come premere un pulsante o cambiare un interruttore."}},
++            {"In the recomp interface, returns to the header or backs out to a previous menu.", {"Geht im Menü zu den Tabs oder zum vorherigen Menü zurück.", "Dans le menu, revient aux onglets ou au menu précédent.", "En el menú, regresa a las pestañas o al menú anterior.", "Nel menu, torna alle schede o al menu precedente."}},
++            {"In the recomp interface, if changes are made to a configuration that requires applying your settings, this will apply the current changes.", {"Übernimmt im Menü die Änderungen an Optionen, die übernommen werden müssen.", "Dans le menu, applique les changements des options qui doivent être appliquées.", "En el menú, aplica los cambios de las opciones que hay que aplicar.", "Nel menu, applica le modifiche alle opzioni che vanno applicate."}},
++            {"In the recomp interface, switches the active tab to the one on the left of the current tab.", {"Wechselt im Menü zum Tab links.", "Dans le menu, passe à l'onglet de gauche.", "En el menú, cambia a la pestaña de la izquierda.", "Nel menu, passa alla scheda a sinistra."}},
++            {"In the recomp interface, switches the active tab to the one on the right of the current tab.", {"Wechselt im Menü zum Tab rechts.", "Dans le menu, passe à l'onglet de droite.", "En el menú, cambia a la pestaña de la derecha.", "Nel menu, passa alla scheda a destra."}},
++            {"Passing a Koopa Bank.<br/><b>Original:</b> the Koopa stops you and asks. <b>On:</b> you pay your 5 coins as you walk on. Landing on it, or holding a Koopa Kard, is as ever.", {"Beim Vorbeigehen an einer Koopa-Bank.<br/><b>Original:</b> der Koopa hält dich an und fragt. <b>An:</b> du zahlst deine 5 Münzen im Vorbeigehen. Darauf landen oder eine Koopa-Karte haben bleibt wie immer.", "En passant devant une banque Koopa.<br/><b>Original :</b> le Koopa t'arrête et te demande. <b>Activé :</b> tu paies tes 5 pièces en passant. S'y arrêter ou avoir une carte Koopa ne change pas.", "Al pasar por un Banco Koopa.<br/><b>Original:</b> el Koopa te detiene y te pregunta. <b>Activado:</b> pagas tus 5 monedas al pasar. Caer en él o tener una Tarjeta Koopa sigue igual.", "Passando davanti a una banca Koopa.<br/><b>Originale:</b> il Koopa ti ferma e chiede. <b>Attivato:</b> paghi le tue 5 monete passando. Fermarti lì o avere una carta Koopa resta uguale."}},
++            {"Reaching Boo.<br/><b>Original:</b> as on the console. <b>On:</b> Boo asks what to steal and from whom, and leaves out the rest of the talk. A player being robbed is still told how to chase Boo away.", {"Bei Buu Huu.<br/><b>Original:</b> wie auf der Konsole. <b>An:</b> Buu Huu fragt, was und wem er stehlen soll, und lässt den Rest des Gesprächs weg. Wer bestohlen wird, erfährt weiterhin, wie man ihn verjagt.", "En arrivant chez Boo.<br/><b>Original :</b> comme sur la console. <b>Activé :</b> Boo demande quoi voler et à qui, sans le reste du dialogue. Le joueur volé apprend toujours comment chasser Boo.", "Al llegar con Boo.<br/><b>Original:</b> como en la consola. <b>Activado:</b> Boo pregunta qué robar y a quién, y se salta el resto de la plática. Al jugador robado se le sigue diciendo cómo ahuyentar a Boo.", "Arrivando da Boo.<br/><b>Originale:</b> come sulla console. <b>Attivato:</b> Boo chiede cosa rubare e a chi, saltando il resto del dialogo. Al giocatore derubato viene ancora detto come scacciare Boo."}},
++            {"Reaching Toad's or Baby Bowser's shop.<br/><b>Original:</b> you are greeted, and asked if you want to go in. <b>On:</b> its items show right away, and you walk past when you have no room, too few coins or it is the last turn.", {"Beim Laden von Toad oder Baby Bowser.<br/><b>Original:</b> du wirst begrüßt und gefragt, ob du hineingehen willst. <b>An:</b> die Gegenstände erscheinen sofort, und du gehst vorbei, wenn kein Platz ist, Münzen fehlen oder es die letzte Runde ist.", "En arrivant à la boutique de Toad ou de Bébé Bowser.<br/><b>Original :</b> on t'accueille et te demande si tu veux entrer. <b>Activé :</b> les objets s'affichent tout de suite, et tu passes ton chemin sans place, sans assez de pièces ou au dernier tour.", "Al llegar a la tienda de Toad o de Bebé Bowser.<br/><b>Original:</b> te saludan y te preguntan si quieres entrar. <b>Activado:</b> sus objetos aparecen de inmediato, y pasas de largo si no tienes espacio, te faltan monedas o es el último turno.", "Arrivando al negozio di Toad o di Baby Bowser.<br/><b>Originale:</b> vieni salutato e ti chiedono se vuoi entrare. <b>Attivato:</b> gli oggetti appaiono subito, e tiri dritto se non hai spazio, monete a sufficienza o è l'ultimo turno."}},
++            {"What comes before the first turn of a Battle Royal board.<br/><b>Original:</b> the board's title, the rules, the dice for the order and the star's place. <b>Skip:</b> only the star's place, then the first turn, the players in a random order with their 10 coins.", {"Was vor der ersten Runde eines Battle-Royal-Spielbretts kommt.<br/><b>Original:</b> Titel, Regeln, Würfeln um die Reihenfolge und der Ort des Sterns. <b>Überspringen:</b> nur der Ort des Sterns, dann die erste Runde, die Spieler in zufälliger Reihenfolge mit ihren 10 Münzen.", "Ce qui précède le premier tour d'un plateau Battle Royal.<br/><b>Original :</b> le titre, les règles, les dés pour l'ordre et l'emplacement de l'étoile. <b>Passer :</b> seulement l'emplacement de l'étoile, puis le premier tour, les joueurs dans un ordre aléatoire avec leurs 10 pièces.", "Lo que viene antes del primer turno de un tablero de Battle Royal.<br/><b>Original:</b> el título del tablero, las reglas, los dados para el orden y el lugar de la estrella. <b>Saltar:</b> solo el lugar de la estrella, luego el primer turno, con los jugadores en orden aleatorio y sus 10 monedas.", "Ciò che viene prima del primo turno di un tabellone Battle Royal.<br/><b>Originale:</b> il titolo, le regole, i dadi per l'ordine e il posto della stella. <b>Salta:</b> solo il posto della stella, poi il primo turno, i giocatori in ordine casuale con le loro 10 monete."}},
++            {"Whether you are asked to hear the rules on the way into a mode.<br/><b>Original:</b> you are asked first, and the guide introduces the setup. <b>Skip:</b> Battle Royal, Duel and the Mini-Game Room start as soon as you pick them, and Random Battle and Game Guy's Room once you say you want to play. The setup opens with how many will play.", {"Ob du beim Betreten eines Modus gefragt wirst, ob du die Regeln hören willst.<br/><b>Original:</b> du wirst zuerst gefragt, und der Führer stellt die Einstellungen vor. <b>Überspringen:</b> Battle Royal, Duell und der Minispiel-Raum starten sofort, Zufallskampf und Game Guys Raum, sobald du spielen willst. Die Einstellungen beginnen mit der Spielerzahl.", "Si on te propose d'écouter les règles en entrant dans un mode.<br/><b>Original :</b> on te le demande d'abord, et le guide présente les réglages. <b>Passer :</b> Battle Royal, Duel et la salle des mini-jeux commencent dès que tu les choisis, et Combat aléatoire et la salle de Game Guy dès que tu veux jouer. Les réglages commencent par le nombre de joueurs.", "Si te preguntan si quieres oír las reglas al entrar a un modo.<br/><b>Original:</b> primero te preguntan, y el guía presenta la configuración. <b>Saltar:</b> Battle Royal, Duelo y el Cuarto de Minijuegos empiezan en cuanto los eliges, y Batalla al azar y el Cuarto de Game Guy en cuanto dices que quieres jugar. La configuración empieza con cuántos jugarán.", "Se ti viene chiesto di ascoltare le regole entrando in una modalità.<br/><b>Originale:</b> te lo chiedono prima, e la guida presenta le impostazioni. <b>Salta:</b> Battle Royal, Duello e la Sala minigiochi partono appena li scegli, e Battaglia casuale e la Stanza di Game Guy appena dici che vuoi giocare. Le impostazioni iniziano da quanti giocheranno."}},
++            {"Sets the game's output framerate. This option does not affect gameplay.<br /><br />Note: If you have issues with <recomp-color primary>Display</recomp-color> mode while using an external frame limiter, use <recomp-color primary>Manual</recomp-color> mode instead and configure it to that same frame limit.<br /><br /><recomp-color primary>Detected display refresh rate: ",
++             {"Die Bildrate, mit der das Spiel ausgegeben wird. Sie ändert das Spielgeschehen nicht.<br /><br /><recomp-color primary>Erkannte Bildwiederholrate: ",
++              "La fréquence d'images du jeu. Elle ne change pas le déroulement du jeu.<br /><br /><recomp-color primary>Fréquence de l'écran détectée : ",
++              "Los cuadros por segundo que muestra el juego. No cambia cómo se juega.<br /><br /><recomp-color primary>Frecuencia de la pantalla detectada: ",
++              "Il frame rate con cui viene mostrato il gioco. Non cambia il gameplay.<br /><br /><recomp-color primary>Frequenza dello schermo rilevata: "}},
++            {"Start", {"Start", "Start", "Start", "Start"}},
++            {"Nearest", {"Nächster", "Plus proche", "Nearest", "Nearest"}},
++            {"Zoom", {"Zoom", "Zoom", "Ampliar", "Zoom"}},
++
++            // Values.
++            {"Original", {"Original", "Original", "Original", "Originale"}},
++            {"Original 2x", {"Original 2x", "Original 2x", "Original 2x", "Originale 2x"}},
++            {"Original (4:3)", {"Original (4:3)", "Original (4:3)", "Original (4:3)", "Originale (4:3)"}},
++            {"Fast", {"Schnell", "Rapide", "Rápido", "Veloce"}},
++            {"High Detail", {"Detailliert", "Détaillé", "Alto detalle", "Dettagliato"}},
++            {"Hide During Animation", {"Während Animation ausblenden", "Masquer pendant l'animation", "Ocultar durante la animación", "Nascondi durante l'animazione"}},
++            {"Hold", {"Halten", "Maintenir", "Mantener", "Tieni premuto"}},
++            {"Toggle", {"Umschalten", "Basculer", "Alternar", "Alterna"}},
++            {"On", {"An", "Activé", "Activado", "Attivato"}},
++            {"Off", {"Aus", "Désactivé", "Desactivado", "Disattivato"}},
++            {"Auto", {"Auto", "Auto", "Auto", "Auto"}},
++            {"Always", {"Immer", "Toujours", "Siempre", "Sempre"}},
++            {"Docked Only", {"Nur TV-Modus", "Mode TV seulement", "Solo en dock", "Solo modalità TV"}},
++            {"Expand", {"Erweitern", "Étendre", "Expandir", "Espandi"}},
++            {"Sharp", {"Scharf", "Net", "Nítido", "Nitido"}},
++            {"Smooth", {"Weich", "Lisse", "Suave", "Morbido"}},
++            {"Display", {"Bildschirm", "Écran", "Pantalla", "Schermo"}},
++            {"Manual", {"Manuell", "Manuel", "Manual", "Manuale"}},
++            {"Zoom to Fill", {"Füllend zoomen", "Zoom pour remplir", "Ampliar para llenar", "Zoom per riempire"}},
++            {"Full Color", {"Alle Farben", "Toutes les couleurs", "Todos los colores", "Tutti i colori"}},
++            {"Reduced", {"Verringert", "Réduite", "Reducido", "Ridotto"}},
++            {"Skip", {"Überspringen", "Passer", "Saltar", "Salta"}},
++            {"English", {"Englisch", "Anglais", "Inglés", "Inglese"}},
++            {"German", {"Deutsch", "Allemand", "Alemán", "Tedesco"}},
++            {"French", {"Französisch", "Français", "Francés", "Francese"}},
++            {"Spanish", {"Spanisch", "Espagnol", "Español", "Spagnolo"}},
++            {"Italian", {"Italienisch", "Italien", "Italiano", "Italiano"}},
++            {"None", {"Keine", "Aucun", "Ninguno", "Nessuno"}},
++        };
++        // clang-format on
++
++        const char *app_folders[] = { "starroll", "starroll2", "starroll3", "starrolltrilogy" };
++
++        // The table by English text, "{app}" expanded for each port's folder.
++        const std::unordered_map<std::string, const Entry *> &table() {
++            static const std::unordered_map<std::string, const Entry *> map = []() {
++                std::unordered_map<std::string, const Entry *> m;
++                for (const Entry &e : entries) {
++                    const std::string en = e.en;
++                    const size_t at = en.find("{app}");
++                    if (at == std::string::npos) {
++                        m.emplace(en, &e);
++                        continue;
++                    }
++                    for (const char *folder : app_folders) {
++                        std::string key = en;
++                        key.replace(at, 5, folder);
++                        m.emplace(key, &e);
++                    }
++                }
++                return m;
++            }();
++            return map;
++        }
++
++        // The translation's own "{app}" put back to the folder the English text named.
++        std::string expand_app(const char *translated, const std::string &english, const char *pattern) {
++            std::string out = translated;
++            const size_t at = out.find("{app}");
++            if (at == std::string::npos) {
++                return out;
++            }
++            const std::string pat = pattern;
++            const size_t p = pat.find("{app}");
++            const std::string before = pat.substr(0, p), after = pat.substr(p + 5);
++            std::string folder;
++            if (english.size() > before.size() + after.size()) {
++                folder = english.substr(before.size(), english.size() - before.size() - after.size());
++            }
++            while (out.find("{app}") != std::string::npos) {
++                out.replace(out.find("{app}"), 5, folder);
++            }
++            return out;
++        }
++    }
++
++    int menu_language() {
++#ifdef __SWITCH__
++        if (nx_menu_language != nullptr) {
++            const int lang = nx_menu_language();
++            return lang >= 1 && lang <= 4 ? lang : 0;
++        }
++#endif
++        return 0;
++    }
++
++    std::string tr(std::string_view english) {
++        const int lang = menu_language();
++        if (lang == 0) {
++            return std::string(english);
++        }
++        const std::string key(english);
++        const auto &map = table();
++        auto it = map.find(key);
++        if (it == map.end() && key.size() > 1 && key.back() == ':') {
++            // A button hint's label ("Back:").
++            auto hint = map.find(key.substr(0, key.size() - 1));
++            if (hint != map.end()) {
++                return std::string(hint->second->tr[lang - 1]) + ":";
++            }
++        }
++        if (it == map.end()) {
++            // A text built from a fixed start and a value (the Framerate description ends with the display's rate):
++            // the entries whose English ends in ": " stand for any text that starts with them.
++            for (const Entry &e : entries) {
++                const std::string_view en = e.en;
++                if (en.size() > 2 && en.substr(en.size() - 2) == ": " && key.size() > en.size() && key.compare(0, en.size(), en) == 0) {
++                    return std::string(e.tr[lang - 1]) + key.substr(en.size());
++                }
++            }
++            return key;
++        }
++        return expand_app(it->second->tr[lang - 1], key, it->second->en);
++    }
++
++    std::string tr_format(std::string_view english_pattern, std::string_view argument) {
++        std::string out = tr(english_pattern);
++        const size_t at = out.find("{}");
++        if (at != std::string::npos) {
++            out.replace(at, 2, argument);
++        }
++        return out;
++    }
++}
 diff --git a/recompui/src/composites/ui_mod_installer.cpp b/recompui/src/composites/ui_mod_installer.cpp
 index 597ab91..ee6838e 100644
 --- a/recompui/src/composites/ui_mod_installer.cpp
@@ -4284,6 +4698,234 @@ index 7a75884..aaf635b 100644
      if (multiplayer_pill != nullptr) {
          return;
      }
+diff --git a/recompui/src/composites/ui_quick_menu.cpp b/recompui/src/composites/ui_quick_menu.cpp
+new file mode 100644
+index 0000000..f6d05b9
+--- /dev/null
++++ b/recompui/src/composites/ui_quick_menu.cpp
+@@ -0,0 +1,152 @@
++// The pause menu "-" opens on Switch, as Nintendo Switch Online's: a short list (Continue, Connect Controllers,
++// Options, Quit Game) over the game, which waits meanwhile (ultramodern::set_game_paused). Options opens the tabbed
++// settings. The menus take the colour of the port's HOME menu icon (apply_game_theme).
++
++#include "recompui/recompui.h"
++#include "recompui/config.h"
++#include "ultramodern/ultramodern.hpp"
++
++#include "elements/ui_modal.h"
++#include "elements/ui_button.h"
++#include "elements/ui_label.h"
++#include "elements/ui_theme.h"
++#include "elements/ui_config_page.h"
++
++#include <algorithm>
++
++#ifdef __SWITCH__
++extern "C" void nx_show_controller_screen();                              // switch/src/nx_input.cpp
++extern "C" const char *nx_app_name() __attribute__((weak));               // switch/src/nx_platform.cpp
++extern "C" void nx_menu_colours(uint8_t light[3], uint8_t dark[3]) __attribute__((weak)); // switch/src/nx_platform.cpp
++#endif
++
++namespace recompui {
++    namespace {
++        Modal *quick_menu = nullptr;
++        Button *first_button = nullptr;
++
++        Color mix(Color a, Color b, float t, uint8_t alpha = 255) {
++            auto m = [t](uint8_t x, uint8_t y) { return (uint8_t)std::clamp(x + (y - x) * t, 0.0f, 255.0f); };
++            return Color{ m(a.r, b.r), m(a.g, b.g), m(a.b, b.b), alpha };
++        }
++
++        Color with_alpha(Color c, uint8_t alpha) {
++            c.a = alpha;
++            return c;
++        }
++    }
++
++    // The theme from the icon's two colours (its light top and dark bottom): the primary and secondary colours (focus,
++    // the chosen tab, buttons) from the light one, the menus' backgrounds a near-black of the dark one.
++    void apply_game_theme() {
++#ifdef __SWITCH__
++        if (nx_menu_colours == nullptr) {
++            return;
++        }
++        uint8_t l[3], d[3];
++        nx_menu_colours(l, d);
++        const Color light{ l[0], l[1], l[2], 255 }, dark{ d[0], d[1], d[2], 255 };
++        const Color white{ 255, 255, 255, 255 }, black{ 0, 0, 0, 255 };
++        using theme::color;
++        using theme::set_theme_color;
++
++        set_theme_color(color::Primary, light);
++        set_theme_color(color::PrimaryL, mix(light, white, 0.55f));
++        set_theme_color(color::PrimaryD, dark);
++        set_theme_color(color::PrimaryA5, with_alpha(light, 13));
++        set_theme_color(color::PrimaryA20, with_alpha(light, 51));
++        set_theme_color(color::PrimaryA30, with_alpha(light, 77));
++        set_theme_color(color::PrimaryA50, with_alpha(light, 128));
++        set_theme_color(color::PrimaryA80, with_alpha(light, 204));
++
++        const Color secondary = mix(light, white, 0.3f);
++        set_theme_color(color::Secondary, secondary);
++        set_theme_color(color::SecondaryL, mix(light, white, 0.6f));
++        set_theme_color(color::SecondaryD, light);
++        set_theme_color(color::SecondaryA5, with_alpha(secondary, 13));
++        set_theme_color(color::SecondaryA20, with_alpha(secondary, 51));
++        set_theme_color(color::SecondaryA30, with_alpha(secondary, 77));
++        set_theme_color(color::SecondaryA50, with_alpha(secondary, 128));
++        set_theme_color(color::SecondaryA80, with_alpha(secondary, 204));
++
++        set_theme_color(color::Background1, mix(dark, black, 0.85f));
++        set_theme_color(color::Background2, mix(dark, black, 0.75f));
++        set_theme_color(color::Background3, mix(dark, black, 0.65f));
++        set_theme_color(color::ModalOverlay, mix(dark, black, 0.78f, 235));
++        set_theme_color(color::BGShadow2, mix(dark, black, 0.85f, 184));
++#endif
++    }
++
++    void init_quick_menu() {
++        quick_menu = Modal::create_modal(ModalType::Prompt);
++        ContextId context = quick_menu->modal_root_context;
++        context.open();
++
++        Element *panel = quick_menu->get_modal_element();
++        panel->set_flex(0.0f, 0.0f);
++        panel->set_flex_basis_auto();
++        panel->set_height_auto();
++        panel->set_max_width(620.0f);
++        panel->set_border_color(theme::color::PrimaryA80);
++        panel->set_border_width(2.0f);
++
++        // The title in the game's colour.
++        Element *header = quick_menu->get_header();
++        header->set_background_color(theme::color::PrimaryD);
++        header->set_padding(24.0f);
++        header->set_padding_left(32.0f);
++        const char *title = "Paused";
++#ifdef __SWITCH__
++        if (nx_app_name != nullptr) {
++            title = nx_app_name();
++        }
++#endif
++        Label *title_label = context.create_element<Label>(quick_menu->get_header()->get_left(), title, theme::Typography::Header2);
++        title_label->set_color(theme::color::White);
++
++        Element *body = quick_menu->get_body();
++        body->set_flex_direction(FlexDirection::Column);
++        body->set_padding(32.0f);
++        body->set_gap(16.0f);
++        body->set_as_navigation_container(NavigationType::Vertical);
++        body->set_nav_wrapping(true);
++
++        auto add = [&](const std::string &text, ButtonStyle style, std::function<void()> action) {
++            Button *button = context.create_element<Button>(body, text, style, ButtonSize::Large);
++            button->set_width(100.0f, Unit::Percent);
++            button->set_font_size(36.0f);
++            button->add_pressed_callback(std::move(action));
++            return button;
++        };
++        first_button = add("Continue", ButtonStyle::Primary, []() { quick_menu->close(); });
++#ifdef __SWITCH__
++        add("Connect Controllers", ButtonStyle::Secondary, []() { nx_show_controller_screen(); });
++#endif
++        add("Options", ButtonStyle::Secondary, []() {
++            quick_menu->close();
++            config::open();
++        });
++        add("Quit Game", ButtonStyle::Danger, []() { open_quit_game_prompt(); });
++        context.set_autofocus_element(first_button);
++
++        quick_menu->set_menu_action_callback(MenuAction::Back, []() { quick_menu->close(); }, "Continue");
++        quick_menu->set_menu_action_callback(MenuAction::Toggle, []() { quick_menu->close(); }, "Close");
++
++        context.close();
++    }
++
++    void open_quick_menu() {
++        if (quick_menu == nullptr) {
++            config::open();
++            return;
++        }
++        quick_menu->open();
++        if (first_button != nullptr) {
++            first_button->focus();
++        }
++    }
++
++    bool is_quick_menu_open() {
++        return quick_menu != nullptr && quick_menu->is_open_now();
++    }
++}
+diff --git a/recompui/src/config/ui_config.cpp b/recompui/src/config/ui_config.cpp
+index 1e857c3..cbf1e90 100644
+--- a/recompui/src/config/ui_config.cpp
++++ b/recompui/src/config/ui_config.cpp
+@@ -1,4 +1,5 @@
+ #include "recompui/config.h"
++#include "recompui/recompui.h"
+ #include "elements/ui_modal.h"
+ #include "elements/ui_icon_button.h"
+ #include "ui_config_page_options_menu.h"
+@@ -71,7 +72,7 @@ namespace recompui {
+                 recomp::config::Config &config = config::get_config(id);
+                 if (config.requires_confirmation && config.is_dirty()) {
+                     recompui::open_choice_prompt(
+-                        name + " options have unapplied changes.",
++                        recompui::tr_format("{} options have unapplied changes.", recompui::tr(name)),
+                         "Would you like to apply or discard the changes?",
+                         "Apply",
+                         "Discard",
+diff --git a/recompui/src/config/ui_config_option.cpp b/recompui/src/config/ui_config_option.cpp
+index 86428c9..795a1ac 100644
+--- a/recompui/src/config/ui_config_option.cpp
++++ b/recompui/src/config/ui_config_option.cpp
+@@ -31,6 +31,9 @@ ConfigOptionElement::ConfigOptionElement(
+     set_height_auto();
+     set_width(100.0f, Unit::Percent);
+     set_as_navigation_container(NavigationType::Auto);
++#ifdef __SWITCH__
++    set_border_radius(theme::border::radius_md);
++#endif
+ 
+     const recomp::config::ConfigOption &option = config->get_option(option_index);
+ 
+@@ -39,6 +42,23 @@ ConfigOptionElement::ConfigOptionElement(
+     if (!name_text.empty()) {
+         name_label = context.create_element<Label>(this, name_text, theme::Typography::LabelMD);
+         name_label->set_margin_bottom(8.0f);
++#ifdef __SWITCH__
++        // An option whose change waits for the next start says so beside its name.
++        const std::string &desc = option.description;
++        if (desc.find("the next time the game starts") != std::string::npos || desc.find("from the next start") != std::string::npos) {
++            Label *restart = context.create_element<Label>(this, "Restart needed", theme::Typography::LabelSM);
++            restart->set_position(Position::Absolute);
++            restart->set_top(config_option_element_margin_vertical + 4.0f);
++            restart->set_right(12.0f);
++            restart->set_padding_left(10.0f);
++            restart->set_padding_right(10.0f);
++            restart->set_padding_top(2.0f);
++            restart->set_padding_bottom(2.0f);
++            restart->set_border_radius(theme::border::radius_sm);
++            restart->set_background_color(theme::color::PrimaryA30);
++            restart->set_color(theme::color::PrimaryL);
++        }
++#endif
+     } else {
+         name_label = context.create_element<Label>(this, "", theme::Typography::LabelMD);
+         set_padding_top(0.0f);
+@@ -77,6 +97,12 @@ void ConfigOptionElement::process_event(const Event &e) {
+             on_hover(option_id);
+             scroll_into_view();
+         }
++#ifdef __SWITCH__
++        // The option the controller is on, in the game's colour.
++        set_background_color(active ? theme::color::PrimaryA30 : theme::color::Transparent);
++        set_border_left_width(active ? 4.0f : 0.0f);
++        set_border_left_color(theme::color::Primary);
++#endif
+         break;
+     }
+     case EventType::Update:
 diff --git a/recompui/src/config/ui_config_page_controls.cpp b/recompui/src/config/ui_config_page_controls.cpp
 index cfaf757..2c5d0d0 100644
 --- a/recompui/src/config/ui_config_page_controls.cpp
@@ -4315,6 +4957,106 @@ index cfaf757..2c5d0d0 100644
              keyboard_toggle = context.create_element<IconToggle>(footer_left, "icons/Cont.svg", "icons/Keyboard.svg", ToggleSize::Large);
              keyboard_toggle->set_checked(single_player_show_keyboard_mappings);
              keyboard_toggle->add_checked_callback([this](bool checked) {
+diff --git a/recompui/src/config/ui_config_page_options_menu.cpp b/recompui/src/config/ui_config_page_options_menu.cpp
+index 6ba64e2..36e5006 100644
+--- a/recompui/src/config/ui_config_page_options_menu.cpp
++++ b/recompui/src/config/ui_config_page_options_menu.cpp
+@@ -1,4 +1,5 @@
+ #include "ui_config_page_options_menu.h"
++#include "recompui/config.h"
+ 
+ 
+ namespace recompui {
+@@ -21,6 +22,22 @@ ConfigPageOptionsMenu::ConfigPageOptionsMenu(
+     description_container->set_line_height(28.0f);
+     description_container->set_padding(8.0f);
+     set_description_text("");
++#ifdef __SWITCH__
++    // The right half is never empty: the first option's description until one is focused, and the last one's while
++    // the tabs have the focus.
++    for (size_t i = 0; i < config->get_config_schema().options.size(); i++) {
++        if (!config->is_config_option_hidden(i)) {
++            on_option_hover(config->get_option(i).id);
++            break;
++        }
++    }
++    // X puts the focused option back to its default; its hint shows while this tab is open.
++    if (is_internal) {
++        if (TabbedModal *modal = recompui::config::get_config_modal()) {
++            modal->set_menu_action_callback(MenuAction::ResetDefault, []() {}, "Reset to Default");
++        }
++    }
++#endif
+ 
+     if (config->requires_confirmation) {
+         add_footer();
+@@ -103,9 +120,13 @@ void ConfigPageOptionsMenu::process_event(const Event &e) {
+     switch (e.type) {
+     case EventType::Hover: {
+         bool active = std::get<EventHover>(e.variant).active;
++#ifndef __SWITCH__
+         if (!active) {
+             set_description_text("");
+         }
++#else
++        (void)active;
++#endif
+         break;
+     }
+     case EventType::Update: {
+@@ -126,6 +147,9 @@ void ConfigPageOptionsMenu::process_event(const Event &e) {
+                 config->save_config();
+             }
+         }
++        else if (action == MenuAction::ResetDefault && !description_option_id.empty()) {
++            reset_option_to_default(description_option_id);
++        }
+         break;
+     }
+     default:
+@@ -134,6 +158,30 @@ void ConfigPageOptionsMenu::process_event(const Event &e) {
+     }
+ }
+ 
++void ConfigPageOptionsMenu::reset_option_to_default(const std::string &option_id) {
++    using namespace recomp::config;
++    if (!config->has_option(option_id)) {
++        return;
++    }
++    const ConfigOption &option = config->get_option(option_id);
++    const size_t option_index = config->get_config_schema().options_by_id.at(option_id);
++    if (config->is_config_option_disabled(option_index) || config->is_config_option_hidden(option_index)) {
++        return;
++    }
++    ConfigValueVariant value;
++    switch (option.type) {
++        case recomp::config::ConfigOptionType::Enum: value = std::get<recomp::config::ConfigOptionEnum>(option.variant).default_value; break;
++        case recomp::config::ConfigOptionType::Number: value = std::get<recomp::config::ConfigOptionNumber>(option.variant).default_value; break;
++        case recomp::config::ConfigOptionType::String: value = std::get<recomp::config::ConfigOptionString>(option.variant).default_value; break;
++        case recomp::config::ConfigOptionType::Bool: value = std::get<recomp::config::ConfigOptionBool>(option.variant).default_value; break;
++        default: return;
++    }
++    config->update_option_value(option_id, value);
++    if (config->requires_confirmation && apply_button != nullptr) {
++        apply_button->set_enabled(config->is_dirty());
++    }
++}
++
+ void ConfigPageOptionsMenu::render_confirmation_footer() {
+     ContextId context = recompui::get_current_context();
+     footer->set_as_navigation_container(NavigationType::Horizontal);
+diff --git a/recompui/src/config/ui_config_page_options_menu.h b/recompui/src/config/ui_config_page_options_menu.h
+index 49e05db..0b59261 100644
+--- a/recompui/src/config/ui_config_page_options_menu.h
++++ b/recompui/src/config/ui_config_page_options_menu.h
+@@ -31,6 +31,7 @@ namespace recompui {
+         ConfigOptionElement* get_element_from_option_id(const std::string &option_id);
+         void perform_option_render_updates();
+         void set_description_text(const std::string &text);
++        void reset_option_to_default(const std::string &option_id);
+     public:
+         ConfigPageOptionsMenu(
+             ResourceId rid,
 diff --git a/recompui/src/config/ui_config_tab_general.cpp b/recompui/src/config/ui_config_tab_general.cpp
 index 296ce0e..60edfc3 100644
 --- a/recompui/src/config/ui_config_tab_general.cpp
@@ -5295,6 +6037,286 @@ index 10d95fe..0139408 100644
 +}
 +
 +} // namespace recompui
+diff --git a/recompui/src/core/ui_context.cpp b/recompui/src/core/ui_context.cpp
+index d732a2b..a6410fa 100644
+--- a/recompui/src/core/ui_context.cpp
++++ b/recompui/src/core/ui_context.cpp
+@@ -47,6 +47,10 @@ namespace recompui {
+         std::vector<Element*> loose_elements;
+         std::unordered_set<ResourceId> to_update;
+         std::vector<std::tuple<ResourceId, std::string>> to_set_text;     
++        // Each text element's text in English, and whether it is escaped when shown (set_text) or not
++        // (set_text_unsafe), so its text follows the game's language (composites/ui_i18n.cpp).
++        std::unordered_map<uint32_t, std::pair<std::string, bool>> english_text;
++        int text_language = -1;
+         bool captures_input = true;
+         bool captures_mouse = true;
+         Context(ResourceId rid, Rml::ElementDocument* document) : document(document), root_element(rid, document) {}
+@@ -474,6 +478,25 @@ void recompui::ContextId::process_updates() {
+         static_cast<Element*>(cur_resource->get())->handle_event(update_event);
+     }
+ 
++    // The game's language changed (it is known once the ROM is loaded, and the Language option can change it):
++    // every text set in English is set again in the new language.
++    const int language = recompui::menu_language();
++    if (language != opened_context->text_language) {
++        opened_context->text_language = language;
++        for (auto it = opened_context->english_text.begin(); it != opened_context->english_text.end();) {
++            if (opened_context->resources.get(resource_slotmap::key{ it->first }) == nullptr) {
++                it = opened_context->english_text.erase(it);
++                continue;
++            }
++            std::string text = recompui::tr(it->second.first);
++            if (it->second.second) {
++                text = Element::escape_text(text);
++            }
++            opened_context->to_set_text.emplace_back(std::make_tuple(ResourceId{ it->first }, std::move(text)));
++            ++it;
++        }
++    }
++
+     std::vector<std::tuple<ResourceId, std::string>> to_set_text = std::move(opened_context->to_set_text);
+ 
+     // Set the text of Rml elements that have pending text assignments.
+@@ -623,6 +646,15 @@ void recompui::ContextId::queue_element_update(ResourceId element) {
+     opened_context->to_update.emplace(element);
+ }
+ 
++void recompui::ContextId::queue_set_text_english(Element* element, std::string_view english, bool escape) {
++    if (opened_context_id == ContextId::null() || *this != opened_context_id) {
++        queue_set_text(element, escape ? Element::escape_text(recompui::tr(english)) : recompui::tr(english));
++        return;
++    }
++    opened_context->english_text[element->resource_id.slot_id] = { std::string(english), escape };
++    queue_set_text(element, escape ? Element::escape_text(recompui::tr(english)) : recompui::tr(english));
++}
++
+ void recompui::ContextId::queue_set_text(Element* element, std::string&& text) {
+     // Ensure a context is currently opened by this thread.
+     if (opened_context_id == ContextId::null()) {
+@@ -663,6 +695,8 @@ void recompui::ContextId::destroy_resource(ResourceId resource) {
+         context_error(*this, ContextErrorType::DestroyResourceInWrongContext);
+     }
+ 
++    opened_context->english_text.erase(resource.slot_id);
++
+     // Try to remove the resource from the current context.
+     auto pop_result = opened_context->resources.pop(resource_slotmap::key{ resource.slot_id });
+     if (!pop_result.has_value()) {
+diff --git a/recompui/src/core/ui_context.h b/recompui/src/core/ui_context.h
+index 547d4cc..072d7a3 100644
+--- a/recompui/src/core/ui_context.h
++++ b/recompui/src/core/ui_context.h
+@@ -36,6 +36,7 @@ namespace recompui {
+         void add_loose_element(Element* element);
+         void queue_element_update(ResourceId element);
+         void queue_set_text(Element* element, std::string&& text);
++        void queue_set_text_english(Element* element, std::string_view english, bool escape);
+ 
+         Style* create_style();
+ 
+diff --git a/recompui/src/elements/ui_element.cpp b/recompui/src/elements/ui_element.cpp
+index 4517152..47ff14b 100644
+--- a/recompui/src/elements/ui_element.cpp
++++ b/recompui/src/elements/ui_element.cpp
+@@ -429,6 +429,10 @@ std::string escape_rml(std::string_view string)
+ 	return result;
+ }
+ 
++std::string Element::escape_text(std::string_view text) {
++    return escape_rml(text);
++}
++
+ void Element::set_text(std::string_view text) {
+     if (can_set_text) {
+         // Queue the text update. If it's applied immediately, it might happen
+@@ -436,7 +440,7 @@ void Element::set_text(std::string_view text) {
+         // due to the child elements being deleted while the document is being updated.
+         // Queueing them defers it to the update thread, which prevents that issue.
+         // Escape the string into Rml to prevent element injection.
+-        get_current_context().queue_set_text(this, escape_rml(text));
++        get_current_context().queue_set_text_english(this, text, true);
+     }
+     else {
+         assert(false && "Attempted to set text of an element that cannot have its text set.");
+@@ -445,7 +449,7 @@ void Element::set_text(std::string_view text) {
+ 
+ void Element::set_text_unsafe(std::string_view text) {
+     if (can_set_text) {
+-        get_current_context().queue_set_text(this, std::string(text));
++        get_current_context().queue_set_text_english(this, text, false);
+     }
+     else {
+         assert(false && "Attempted to set text of an element that cannot have its text set.");
+diff --git a/recompui/src/elements/ui_element.h b/recompui/src/elements/ui_element.h
+index 34eec3f..82bb4ad 100644
+--- a/recompui/src/elements/ui_element.h
++++ b/recompui/src/elements/ui_element.h
+@@ -126,6 +126,7 @@ public:
+     virtual void set_text(std::string_view text);
+     // Only use if you can ensure text is directly from a trusted source. Sets inner rml contents which can create new elements.
+     void set_text_unsafe(std::string_view text);
++    static std::string escape_text(std::string_view text);
+     std::string get_input_text();
+     void set_input_text(std::string_view text);
+     void set_src(std::string_view src);
+diff --git a/recompui/src/elements/ui_modal.cpp b/recompui/src/elements/ui_modal.cpp
+index b057f46..7dd7882 100644
+--- a/recompui/src/elements/ui_modal.cpp
++++ b/recompui/src/elements/ui_modal.cpp
+@@ -218,6 +218,7 @@ void Modal::render_menu_actions() {
+         MenuAction::TabLeft,
+         MenuAction::TabRight,
+         MenuAction::Apply,
++        MenuAction::ResetDefault,
+     };
+ 
+     ContextId context = get_current_context();
+@@ -236,6 +237,13 @@ void Modal::render_menu_actions() {
+         menu_actions_wrapper->set_justify_content(JustifyContent::FlexStart);
+         menu_actions_wrapper->set_align_items(AlignItems::Center);
+         menu_actions_wrapper->set_gap(32.0f);
++#ifdef __SWITCH__
++        // A band of its own under the hints, so they read over the game's picture too.
++        menu_actions_wrapper->set_background_color(theme::color::Background1, 235);
++        menu_actions_wrapper->set_border_top_left_radius(16.0f);
++        menu_actions_wrapper->set_border_top_right_radius(16.0f);
++        menu_actions_wrapper->set_gap(28.0f);
++#endif
+     } else {
+         menu_actions_wrapper->clear_children();
+     }
+@@ -260,12 +268,17 @@ void Modal::render_menu_actions() {
+         }
+ 
+         recompinput::GameInput input = menu_action_mapping::game_input_from_menu_action(action);
+-        if (input == recompinput::GameInput::COUNT) {
++        std::vector<recompinput::InputField> bound_inputs;
++#ifdef __SWITCH__
++        if (action == MenuAction::ResetDefault && last_input_device == recompinput::InputDevice::Controller) {
++            bound_inputs.push_back(recompinput::InputField::controller_digital(SDL_CONTROLLER_BUTTON_Y));
++        }
++#endif
++        if (input == recompinput::GameInput::COUNT && bound_inputs.empty()) {
+             continue;
+         }
+ 
+-        std::vector<recompinput::InputField> bound_inputs;
+-        for (size_t i = 0; i < recompinput::num_bindings_per_input; i++) {
++        for (size_t i = 0; input != recompinput::GameInput::COUNT && i < recompinput::num_bindings_per_input; i++) {
+             auto binding = recompinput::profiles::get_input_binding(last_input_profile, input, i);
+             if (!binding.is_empty()) {
+                 if (
+@@ -289,9 +302,25 @@ void Modal::render_menu_actions() {
+         action_wrapper->set_gap(4.0f);
+         action_wrapper->set_color(theme::color::TextA80);
+ 
+-        auto action_label = context.create_element<Label>(action_wrapper, action_info.description + ":", theme::Typography::LabelSM);
++#ifdef __SWITCH__
++        // Larger on the console, each button after its label with room of its own (the glyphs ran into the next label).
++        constexpr theme::Typography hint_typography = theme::Typography::LabelMD;
++        action_wrapper->set_gap(8.0f);
++        action_wrapper->set_margin_right(0.0f);
++        action_wrapper->set_flex_shrink(0.0f); // squeezed, a long label ran into its glyph (Spanish's "Pestaña anterior:")
++#else
++        constexpr theme::Typography hint_typography = theme::Typography::LabelSM;
++#endif
++        auto action_label = context.create_element<Label>(action_wrapper, action_info.description + ":", hint_typography);
++#ifdef __SWITCH__
++        action_label->set_white_space(WhiteSpace::Nowrap); // "Pestaña anterior:" stays on one line
++#endif
+         for (const auto &bound_input : bound_inputs) {
+-            auto binding_label = context.create_element<Label>(action_wrapper, bound_input.to_string(), theme::Typography::LabelSM);
++            auto binding_label = context.create_element<Label>(action_wrapper, bound_input.to_string(), hint_typography);
++#ifdef __SWITCH__
++            binding_label->set_padding_right(12.0f);
++            binding_label->set_padding_left(6.0f); // L and R's glyphs touched the colon
++#endif
+             binding_label->set_font_family("promptfont");
+             binding_label->set_font_style(FontStyle::Normal);;
+             binding_label->set_font_weight(400);;
+@@ -335,6 +364,10 @@ void TabbedModal::process_event(const Event &e) {
+     switch (e.type) {
+         case EventType::Update: {
+             if (previous_tab_index != current_tab_index) {
++                // A tab of options gives X its hint again (ConfigPageOptionsMenu).
++                if (menu_action_callbacks.contains(MenuAction::ResetDefault)) {
++                    remove_menu_action_callback(MenuAction::ResetDefault);
++                }
+                 body->clear_children();
+                 if (current_tab_index >= 0 && current_tab_index < tab_contexts.size()) {
+                     tab_contexts[current_tab_index].create_contents(modal_root_context, body);
+diff --git a/recompui/src/elements/ui_modal.h b/recompui/src/elements/ui_modal.h
+index d065a14..f856d7f 100644
+--- a/recompui/src/elements/ui_modal.h
++++ b/recompui/src/elements/ui_modal.h
+@@ -88,6 +88,7 @@ namespace recompui {
+ 
+         ConfigHeaderFooter *get_header() { return header; }
+         Element *get_body() { return body; }
++        Element *get_modal_element() { return modal_element; }
+ 
+         void set_on_close_callback(std::function<void()> callback);
+         // Adds a callback for MenuAction events. Description is shown under the modal if provided.
+diff --git a/recompui/src/elements/ui_radio.cpp b/recompui/src/elements/ui_radio.cpp
+index 7e5c18d..ead19ce 100644
+--- a/recompui/src/elements/ui_radio.cpp
++++ b/recompui/src/elements/ui_radio.cpp
+@@ -176,7 +176,18 @@ namespace recompui {
+     void Radio::add_option(std::string_view name) {
+         RadioOption *option = get_current_context().create_element<RadioOption>(this, name, uint32_t(options.size()));
+         option->set_pressed_callback([this](uint32_t index){ options[index]->focus(); option_selected(index); });
+-        option->set_focus_callback([this](bool active) {
++        const int option_index = (int)options.size();
++        option->set_focus_callback([this, option_index](bool active) {
++            if (!active) {
++                blurred_option = option_index;
++                blurred_at = std::chrono::steady_clock::now();
++            } else {
++                if (blurred_option >= 0 && blurred_option != option_index && (uint32_t)option_index != index &&
++                    std::chrono::steady_clock::now() - blurred_at < std::chrono::milliseconds(100)) {
++                    option_selected((uint32_t)option_index);
++                }
++                blurred_option = -1;
++            }
+             if (focus_callback != nullptr) {
+                 focus_callback(active);
+             }
+diff --git a/recompui/src/elements/ui_radio.h b/recompui/src/elements/ui_radio.h
+index 4a4033b..1c53418 100644
+--- a/recompui/src/elements/ui_radio.h
++++ b/recompui/src/elements/ui_radio.h
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <chrono>
++
+ #include "ui_container.h"
+ #include "ui_label.h"
+ 
+@@ -30,6 +32,10 @@ namespace recompui {
+         std::vector<std::function<void(uint32_t)>> index_changed_callbacks;
+         std::function<void(bool)> focus_callback = nullptr;
+         bool child_focus_queued = false;
++        // The option that lost the focus last, and when: the focus moving from it to another of the row's options
++        // (left or right on a controller) picks that one, as a console's settings do.
++        int blurred_option = -1;
++        std::chrono::steady_clock::time_point blurred_at{};
+ 
+         void set_index_internal(uint32_t index, bool setup, bool trigger_callbacks);
+         void option_selected(uint32_t index);
+diff --git a/recompui/src/elements/ui_types.h b/recompui/src/elements/ui_types.h
+index 815e7e7..4b08d5c 100644
+--- a/recompui/src/elements/ui_types.h
++++ b/recompui/src/elements/ui_types.h
+@@ -80,6 +80,7 @@ namespace recompui {
+         Toggle,
+         TabLeft,
+         TabRight,
++        ResetDefault, // Switch: X puts the focused option back to its default (no binding of its own).
+     };
+ 
+     template <typename Enum, typename = std::enable_if_t<std::is_enum_v<Enum>>>
 diff --git a/recompui/src/renderer/rt64_render_context.cpp b/recompui/src/renderer/rt64_render_context.cpp
 index db8f19f..7b4a8d3 100644
 --- a/recompui/src/renderer/rt64_render_context.cpp

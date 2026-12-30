@@ -377,3 +377,13 @@ void nx_language_poll() {
     MEM_W(0, ArchiveBase) = (int32_t)want;
     printf("[nx] messages: %s\n", archive_name(want));
 }
+
+// The menus' language (RecompFrontend's ui_i18n.cpp): the language the game's text is in, 0 English, 1 German,
+// 2 French, 3 Spanish. English until the European ROM's archives are added.
+extern "C" int nx_menu_language() {
+    const uint32_t at = wanted_archive();
+    for (int i = 0; i < 3; i++)
+        if (added_at[i] != 0 && at == added_at[i])
+            return i + 1;
+    return 0;
+}

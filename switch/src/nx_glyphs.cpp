@@ -25,6 +25,7 @@
 #include <switch.h>
 
 #include <cstdint>
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <span>
@@ -244,6 +245,92 @@ namespace {
     }
 
     // Finds a font in RAM (the one the game loaded), or 0.
+    // Glyphs the game took out of a font into memory of its own (the board's menus keep theirs): each button glyph of
+    // the set going away is looked for anywhere in RAM, whole, and drawn over with the new set's. Returns how many.
+    // A glyph is 120 bytes, so wherever a copy starts, whole aligned words of it fall at offsets 0-3 of the glyph (by
+    // where it starts): the RAM is read a word at a time (2M reads, the game's own byte order) against one word of each
+    // glyph for each of the four starts.
+    int redraw_copied_glyphs(uint8_t *ram, const std::string& from, const std::string& to) {
+        struct Key { uint32_t word; int glyph, at; }; // at: the glyph's offset that falls on the word
+        std::vector<std::vector<uint8_t>> sets;
+        std::vector<std::pair<const uint8_t *, const uint8_t *>> glyphs;
+        sets.reserve(fonts.size() * 2);
+        for (const Font& f : fonts) {
+            sets.emplace_back(Slots * GlyphBytes);
+            build_set(f, from, sets.back().data());
+            const uint8_t *a = sets.back().data();
+            sets.emplace_back(Slots * GlyphBytes);
+            build_set(f, to, sets.back().data());
+            const uint8_t *b = sets.back().data();
+            for (int s = 0; s < Slots; s++) {
+                const uint8_t *pa = a + s * GlyphBytes, *pb = b + s * GlyphBytes;
+                int nonzero = 0;
+                for (int i = 0; i < GlyphBytes; i++)
+                    nonzero += pa[i] != 0;
+                if (nonzero >= 12 && std::memcmp(pa, pb, GlyphBytes) != 0)
+                    glyphs.push_back({ pa, pb });
+            }
+        }
+        if (glyphs.empty())
+            return 0;
+        auto be = [](const uint8_t *q) { return (uint32_t)q[0] << 24 | (uint32_t)q[1] << 16 | (uint32_t)q[2] << 8 | q[3]; };
+        std::vector<Key> keys;
+        for (int g = 0; g < (int)glyphs.size(); g++) {
+            for (int phase = 0; phase < 4; phase++) {
+                // The word with the most set bytes among those at this phase.
+                int best = -1, best_n = -1;
+                for (int at = phase; at + 4 <= GlyphBytes; at += 4) {
+                    const uint8_t *q = glyphs[g].first + at;
+                    const int n = (q[0] != 0) + (q[1] != 0) + (q[2] != 0) + (q[3] != 0);
+                    if (n > best_n) {
+                        best_n = n;
+                        best = at;
+                    }
+                }
+                keys.push_back({ be(glyphs[g].first + best), g, best });
+            }
+        }
+        std::vector<uint8_t> maybe(1 << 16, 0);
+        auto bucket = [](uint32_t w) { return (w ^ (w >> 16) ^ (w >> 7)) & 0xFFFF; };
+        for (const Key& k : keys)
+            maybe[bucket(k.word)] = 1;
+        auto byte_at = [&](uint32_t off) { return ram[off ^ 3]; };
+        int count = 0;
+        for (uint32_t off = 0x1000; off + 4 <= RdramSize; off += 4) {
+            const uint32_t w = *(const uint32_t *)(ram + off); // the game's bytes off..off+3, as a big-endian word
+            if (!maybe[bucket(w)])
+                continue;
+            for (const Key& k : keys) {
+                if (k.word != w || off < (uint32_t)k.at)
+                    continue;
+                const uint32_t start = off - k.at;
+                if (start + GlyphBytes > RdramSize)
+                    continue;
+                const uint8_t *old_glyph = glyphs[k.glyph].first;
+                int i = 0;
+                while (i < GlyphBytes && byte_at(start + i) == old_glyph[i])
+                    i++;
+                if (i != GlyphBytes)
+                    continue;
+                const uint8_t *new_glyph = glyphs[k.glyph].second;
+                for (i = 0; i < GlyphBytes; i++)
+                    ram[(start + i) ^ 3] = new_glyph[i];
+                count++;
+                break;
+            }
+        }
+        return count;
+    }
+
+    std::vector<uint32_t> find_all_fonts(const uint8_t *ram, const Font& f) {
+        std::vector<uint32_t> found;
+        for (uint32_t off = 0x1000; off + f.header[2] < RdramSize; off += 4) {
+            if (*(const uint32_t *)(ram + off) == f.header[0] && header_at(ram, 0x80000000u + off, f))
+                found.push_back(0x80000000u + off);
+        }
+        return found;
+    }
+
     uint32_t find_font(const uint8_t *ram, const Font& f) {
         for (uint32_t off = 0x1000; off + f.header[2] < RdramSize; off += 4) {
             if (*(const uint32_t *)(ram + off) == f.header[0] && header_at(ram, 0x80000000u + off, f))
@@ -428,14 +515,27 @@ void nx_glyphs_poll() {
     }
     if (want == applied && !ram_new)
         return;
+    if (want != applied && applied != "?") {
+        const u64 t0 = armGetSystemTick();
+        const int n = redraw_copied_glyphs(ram, applied, want);
+        printf("[nx] button glyphs: %d copied glyphs redrawn (%.1f ms)\n", n,
+            armTicksToNs(armGetSystemTick() - t0) / 1e6);
+    }
     for (Font& f : fonts) {
         uint8_t glyphs[Slots * GlyphBytes];
         build_set(f, want, glyphs);
         const size_t rom_glyphs = f.rom_font + f.glyphs_at + FirstSlot * GlyphBytes;
         if (rom_glyphs + sizeof(glyphs) <= rom.size())
             std::memcpy(rom_bytes + rom_glyphs, glyphs, sizeof(glyphs));
-        if (f.ram_at != 0) {
-            const uint32_t at = f.ram_at + f.glyphs_at + FirstSlot * GlyphBytes;
+        // A change of set: every copy in RAM, as the game leaves old ones whole in freed memory and the one followed
+        // (ram_at) may be one of those.
+        std::vector<uint32_t> copies;
+        if (want != applied)
+            copies = find_all_fonts(ram, f);
+        if (f.ram_at != 0 && std::find(copies.begin(), copies.end(), f.ram_at) == copies.end())
+            copies.push_back(f.ram_at);
+        for (const uint32_t base : copies) {
+            const uint32_t at = base + f.glyphs_at + FirstSlot * GlyphBytes;
             for (size_t i = 0; i < sizeof(glyphs); i++)
                 set_byte(ram, at + i, glyphs[i]);
         }

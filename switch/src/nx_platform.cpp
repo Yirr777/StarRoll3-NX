@@ -405,21 +405,41 @@ static void rotate_logs() {
 
 // The default window at the screen's native size: 1920x1080 docked, 1280x720 in handheld mode. RT64's Auto resolution
 // follows it, and its swapchain is made again when it changes (plume's getWindowSize reads nwindowGetDimensions).
-extern "C" void nx_get_window_size(int *width, int *height) {
-    u32 w = 0, h = 0;
-    nwindowGetDimensions(nwindowGetDefault(), &w, &h);
-    *width = w ? (int)w : 1280;
-    *height = h ? (int)h : 720;
+// The menus' title and colours (RecompFrontend's pause menu and theme): the HOME menu icon's green, its light top and
+// dark bottom.
+extern "C" const char *nx_app_name() { return NX_APP_NAME; }
+
+extern "C" void nx_menu_colours(uint8_t light[3], uint8_t dark[3]) {
+    static const uint8_t l[3] = { 70, 197, 94 }, d[3] = { 19, 96, 52 };
+    memcpy(light, l, 3);
+    memcpy(dark, d, 3);
 }
 
+// The size the picture is drawn at for the console's mode: plume's swap chain (getWindowSize) and the menus ask for it.
+static volatile u32 wanted_width = 1280, wanted_height = 720;
+
+extern "C" void nx_get_window_size(int *width, int *height) {
+    *width = (int)wanted_width;
+    *height = (int)wanted_height;
+}
+
+// At start the NWindow takes the mode's size at once. Later, docking or undocking, the swap chain's buffers are on it
+// and it refuses (LibnxError_AlreadyInitialized): RT64 sees the new size (plume's getWindowSize) and makes the swap
+// chain again, and the WSI resizes the NWindow then, once the old buffers are off it.
 extern "C" Result nx_size_window_for_mode(bool docked) {
     NWindow *win = nwindowGetDefault();
     const u32 width = docked ? 1920 : 1280, height = docked ? 1080 : 720;
+    wanted_width = width;
+    wanted_height = height;
     u32 w = 0, h = 0;
     nwindowGetDimensions(win, &w, &h);
     if (w == width && h == height)
         return 0;
     Result rc = nwindowSetDimensions(win, width, height);
+    if (rc == MAKERESULT(Module_Libnx, LibnxError_AlreadyInitialized)) {
+        printf("[nx] window %ux%u -> %ux%u with the next swap chain\n", w, h, width, height);
+        return 0;
+    }
     printf("[nx] window %ux%u -> %ux%u%s (0x%x)\n", w, h, width, height, R_SUCCEEDED(rc) ? "" : " failed", (unsigned)rc);
     return rc;
 }

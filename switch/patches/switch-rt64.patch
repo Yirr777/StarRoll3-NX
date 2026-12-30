@@ -5225,6 +5225,41 @@ index dc0eb5c..c36214a 100644
 +        }
 +    }
 +};
+diff --git a/src/hle/rt64_state.cpp b/src/hle/rt64_state.cpp
+index 1b06c54..187d038 100644
+--- a/src/hle/rt64_state.cpp
++++ b/src/hle/rt64_state.cpp
+@@ -2391,14 +2391,19 @@ namespace RT64 {
+         clearExtended();
+     }
+     
++    // The runtime's pause (ultramodern::set_game_paused, the port's menus): the game sends no frames meanwhile, so the
++    // last one is presented again at each VI, as when the debugger pauses, and the menus drawn over it keep running.
++    extern "C" bool ultramodern_game_paused() __attribute__((weak));
++
+     void State::updateScreen(const VI &newVI, bool fromEarlyPresent) {
+         // A frame copied to RAM a list late (renderToRAMLate) lands at the first VI or list start after the GPU has
+         // finished it, or where the next list's fullSync() begins if that comes first (checkRDRAM()).
+         landRAMCopies(true);
+ 
+         // If the debugger has paused the plugin, keep submitting the last workload and screen VI for rendering and a present event.
+-        if (debuggerInspector.paused && !fromEarlyPresent) {
+-            if (ext.userConfig->developerMode) {
++        const bool gamePaused = (ultramodern_game_paused != nullptr) && ultramodern_game_paused();
++        if ((debuggerInspector.paused || gamePaused) && !fromEarlyPresent) {
++            if (debuggerInspector.paused && ext.userConfig->developerMode) {
+                 inspect();
+             }
+             
+@@ -2416,7 +2421,7 @@ namespace RT64 {
+             ext.workloadQueue->repeatLastWorkload();
+             ext.presentQueue->repeatLastPresent();
+ 
+-            if (debuggerInspector.paused) {
++            if (debuggerInspector.paused || gamePaused) {
+                 return;
+             }
+         }
 diff --git a/src/hle/rt64_workload_queue.cpp b/src/hle/rt64_workload_queue.cpp
 index 7389add..afab8a1 100644
 --- a/src/hle/rt64_workload_queue.cpp

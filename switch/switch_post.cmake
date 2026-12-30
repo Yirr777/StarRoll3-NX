@@ -47,7 +47,10 @@ target_link_options(${NX_TARGET} PRIVATE
     "-Wl,--wrap=pthread_create,--wrap=pthread_detach,--wrap=pthread_join"
     # devkitPro's SDL opens the system's controller screen, for eight players, whenever the Joy-Con leave the console:
     # nx_input.cpp opens its own, for the game's four, instead.
-    "-Wl,--wrap=hidLaShowControllerSupportForSystem")
+    "-Wl,--wrap=hidLaShowControllerSupportForSystem"
+    # and configures the controllers for the standard styles alone: the GameCube controller then plays as a Pro
+    # Controller. nx_input.cpp gives the first configuration the GameCube and N64 styles, as MP4 does.
+    "-Wl,--wrap=padConfigureInput")
 
 nx_generate_nacp(${NX_TARGET}.nacp
     NAME "${NX_APP_NAME}"
