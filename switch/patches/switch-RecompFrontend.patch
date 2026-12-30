@@ -4326,10 +4326,10 @@ index b113762..985dce6 100644
 +}
 diff --git a/recompui/src/composites/ui_i18n.cpp b/recompui/src/composites/ui_i18n.cpp
 new file mode 100644
-index 0000000..38a3f13
+index 0000000..7fc13a7
 --- /dev/null
 +++ b/recompui/src/composites/ui_i18n.cpp
-@@ -0,0 +1,328 @@
+@@ -0,0 +1,335 @@
 +// The menus' text in the game's language, as Party Board NX (MP4) does: German, French, Spanish or Italian when the game
 +// shows its text in one of them (the port's nx_menu_language: the Language option, the console's language for Auto, and
 +// only the languages the European ROM beside the game has), English otherwise. Texts are looked up by their English
@@ -4628,6 +4628,13 @@ index 0000000..38a3f13
 +        const std::string key(english);
 +        const auto &map = table();
 +        auto it = map.find(key);
++        // An option marked " (Experimental)" (Mario Party 3's skips).
++        static const std::string experimental = " (Experimental)";
++        if (it == map.end() && key.size() > experimental.size() &&
++            key.compare(key.size() - experimental.size(), experimental.size(), experimental) == 0) {
++            static const char *const word[4] = { " (Experimentell)", " (Expérimental)", " (Experimental)", " (Sperimentale)" };
++            return tr(key.substr(0, key.size() - experimental.size())) + word[lang - 1];
++        }
 +        if (it == map.end() && key.size() > 1 && key.back() == ':') {
 +            // A button hint's label ("Back:").
 +            auto hint = map.find(key.substr(0, key.size() - 1));

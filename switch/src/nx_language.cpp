@@ -366,8 +366,16 @@ void nx_language_poll() {
     bool known = base == UsArchive;
     for (uint32_t a : added_at)
         known = known || base == a;
-    if (!known || (table >> 24) != 0x80 || (uint32_t)MEM_W(0, ArchiveCount) != BankCount)
-        return; // not read yet, or not the module's (another language's archive, or not English)
+    if (!known || (table >> 24) != 0x80 || (uint32_t)MEM_W(0, ArchiveCount) < BankCount) {
+        static u64 last_note = 0;
+        if (armTicksToNs(now - last_note) > 5000000000ull) {
+            last_note = now;
+            printf("[nx] messages: not switched yet (base 0x%X, count %u, table 0x%X)\n", base,
+                (unsigned)(uint32_t)MEM_W(0, ArchiveCount), table);
+        }
+        return; // not read yet, or not the module's. Its count is the first archive's it read (the boot reads the
+                // Japanese one, of 104 banks, then points at the English one with the same table), so at least 101.
+    }
     const uint32_t want = wanted_archive();
     if (base == want)
         return;
