@@ -23,7 +23,9 @@ Controls (Nintendo Switch Online's N64 layout)
 - Left stick = Control Stick, right stick = C buttons, D-pad = D-pad.
 - X = C-Down, Y = C-Left; hold ZR for the four C buttons on X, A, B, Y (C-Up, C-Right,
   C-Down, C-Left), as in Nintendo Switch Online.
-- - opens the port's menu (graphics, sound, controls); there A accepts and B goes back.
+- - pauses the game and opens the port's menu: Continue, Connect Controllers, Options
+  (graphics, sound, controls) and Quit Game. A accepts, B goes back, L/R change tabs and X puts
+  an option back to its default. The menu is in the game's language and colour.
 - The original GameCube controller (Nintendo's adapter) works too: Z = Z, L = L, R = R,
   C stick = C buttons. Its rumble works as on the GameCube.
 - Up to 4 players: Pro Controllers, Joy-Con pairs or single Joy-Con, GameCube controllers.

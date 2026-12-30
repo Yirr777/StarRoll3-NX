@@ -40,6 +40,9 @@ The same as Star Roll's:
 - Shader cache on the SD card, RT64 HD texture packs from `textures/` (docked only, always, or off).
 - Power profiles like sys-clk's: in handheld the GPU runs at 460.8 MHz on the battery and 768 MHz on a charger. Also
   video capture (with the HOME menu forwarder) and a check for new releases on GitHub.
+- A pause menu on - (Continue, Connect Controllers, Options, Quit Game) that pauses the game, in the game's colour
+  and in the language its text is in; in Options X puts an option back to its default, and the buttons show as
+  a Switch controller's.
 - Menus trimmed to what applies on a Switch: no mods, no online play, no Rewind or save states (the PC build's need
   the runtime's x86-64 coroutines).
 
